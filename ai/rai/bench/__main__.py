@@ -35,6 +35,9 @@ LIMITATIONS = [
     "Accuracy uses exact point-to-mesh distance; completeness uses 100k GT surface samples "
     "(seed 0). Prediction clouds are randomly subsampled to at most 300k points (seed 0).",
     "20 objects is a small sample; means are sensitive to single failures (see medians).",
+    "Render rig: 3 elevation rings x 12 azimuths, so 36 views are 30 degrees apart in azimuth "
+    "(12 views: 90, 8 views: 45-90). Sparse, wide-baseline input is hard for SIFT-based SfM; "
+    "phone video has much smaller steps between frames.",
 ]
 
 

@@ -6,7 +6,7 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 
 ## v0.1 — Data + reconstruction benchmark
 - [x] T001 Repo skeleton + dataset layer (GSO)
-- [ ] T002 T001 follow-ups + COLMAP/VGGT benchmark on GSO renders (task file exists)
+- [x] T002 T001 follow-ups + COLMAP/VGGT benchmark on GSO renders (branch pushed; PR pending `gh` login)
 - [ ] T003 OmniObject3D subset adapter (real multi-view + GT meshes) + rerun benchmark on real images
 - [ ] T004 Frame selection from video (blur, duplicates, overlap, elevation coverage) + tests on CO3D-style sequences
 - [ ] T005 ChArUco mat detection → metric scale + world frame; validated on synthetic renders with a mat
