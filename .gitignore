@@ -1,0 +1,36 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# node / expo
+node_modules/
+.expo/
+
+# data, models, large binaries (live under RAI_DATA_ROOT, never in git)
+data/
+*.ckpt
+*.pth
+*.pt
+*.safetensors
+*.onnx
+*.ply
+*.glb
+*.gltf
+*.obj
+*.stl
+*.mp4
+*.zip
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/

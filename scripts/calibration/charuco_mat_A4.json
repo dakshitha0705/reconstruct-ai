@@ -1,0 +1,9 @@
+{
+  "name": "reconstruct-ai-charuco-a4-v1",
+  "dictionary": "DICT_5X5_100",
+  "squares_x": 7,
+  "squares_y": 10,
+  "square_length_mm": 25.0,
+  "marker_length_mm": 18.0,
+  "paper": "A4"
+}
