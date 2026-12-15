@@ -56,6 +56,22 @@ def parse_images_txt(text: str) -> dict[str, np.ndarray]:
     return centers
 
 
+FAILURE_PATTERNS = (
+    ("No good initial image pair found", "no good initial image pair (too few matches)"),
+    ("failed to create sparse model", "no sparse model"),
+)
+
+
+def failure_hint(log_path: Path) -> str:
+    """Short human-readable cause from the COLMAP log, if a known pattern is present."""
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")[-20000:]
+    except OSError:
+        return ""
+    hits = [msg for pat, msg in FAILURE_PATTERNS if pat in text]
+    return f": {'; '.join(hits)}" if hits else ""
+
+
 def quat_to_rot(q: np.ndarray) -> np.ndarray:
     w, x, y, z = q / np.linalg.norm(q)
     return np.array([
@@ -123,8 +139,8 @@ class ColmapReconstructor(Reconstructor):
             proc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT,
                                   timeout=STEP_TIMEOUT_S)
         if proc.returncode != 0:
-            raise ColmapError(f"`colmap {args[0]}` exited with {proc.returncode} "
-                              f"(see {log_path.name})")
+            raise ColmapError(f"`colmap {args[0]}` exited with {proc.returncode}"
+                              f"{failure_hint(log_path)} (see {log_path.name})")
 
     def reconstruct(self, inp: ReconInput) -> ReconOutput:
         out = ReconOutput(method=self.name, status="failed", n_input=len(inp.images))

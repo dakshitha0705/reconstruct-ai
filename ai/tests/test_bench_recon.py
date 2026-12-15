@@ -121,11 +121,51 @@ def test_parse_colmap_images_txt():
 def test_vggt_helpers(tmp_path):
     assert even_subset(36, 36) == list(range(36))
     assert even_subset(36, 12) == list(range(0, 36, 3))
-    assert frame_cap(0, model_loaded=True) == 0
-    assert frame_cap(8 * 1024**3, model_loaded=False) < frame_cap(8 * 1024**3, model_loaded=True)
+    assert frame_cap(0) == 0
+    assert frame_cap(int(3.96 * 1024**3)) == 31  # measured free VRAM on the dev GPU
+    assert frame_cap(2 * 1024**3) < frame_cap(6 * 1024**3)
     m = np.zeros((512, 512), np.uint8)
     m[100:200, 300:400] = 255
     Image.fromarray(m).save(tmp_path / "m.png")
     pm = preprocess_mask(tmp_path / "m.png")
     assert pm.shape == (518, 518)
     assert pm[150, 350] and not pm[10, 10]
+
+
+def test_colmap_failure_hint(tmp_path):
+    from rai.recon.colmap import failure_hint
+
+    log = tmp_path / "colmap.log"
+    log.write_text("I... => No good initial image pair found.\n"
+                   "E... failed to create sparse model\n")
+    assert failure_hint(log) == ": no good initial image pair (too few matches); no sparse model"
+    log.write_text("all fine\n")
+    assert failure_hint(log) == ""
+
+
+def test_iter_safetensors_matches_reference(tmp_path):
+    import torch
+    from safetensors.torch import save_file
+
+    from rai.recon.vggt import iter_safetensors
+
+    ref = {"a": torch.arange(6, dtype=torch.float32).reshape(2, 3),
+           "b": torch.tensor([1.5, -2.0], dtype=torch.bfloat16),
+           "c": torch.zeros((0, 4), dtype=torch.float16)}
+    save_file(ref, str(tmp_path / "w.safetensors"))
+    got = dict(iter_safetensors(tmp_path / "w.safetensors"))
+    assert set(got) == set(ref)
+    for k, v in ref.items():
+        assert got[k].dtype == v.dtype and torch.equal(got[k], v)
+
+
+@pytest.mark.gpu
+def test_vggt_reconstructs_fixture(converted_gso, cfg):
+    from rai.recon.vggt import VggtReconstructor
+
+    r = VggtReconstructor()
+    ok, why = r.available()
+    if not ok:
+        pytest.skip(why)
+    rows = read_csv(run_benchmark(cfg, {"vggt": r}, [8], out_dir=cfg.data_root / "bench" / "g"))
+    assert all(row["status"] == "ok" for row in rows), rows
