@@ -81,9 +81,15 @@ def main(argv: list[str] | None = None) -> int:
     fr.add_argument("--colmap", action="store_true",
                     help="also reconstruct selected vs. evenly sampled frames with COLMAP")
     fr.add_argument("--out", type=Path, required=True, help="results CSV")
+    ms = sub.add_parser("mat", help="T005: metric scale from the ChArUco mat (GSO on the mat)")
+    ms.add_argument("--objects", default="all")
+    ms.add_argument("--methods", default="colmap,vggt")
+    ms.add_argument("--out", type=Path, required=True, help="results CSV")
     args = p.parse_args(argv)
     if args.cmd == "frames":
         return frames_main(args)
+    if args.cmd == "mat":
+        return mat_main(args)
 
     try:
         cfg = load_config()
@@ -142,6 +148,31 @@ def main(argv: list[str] | None = None) -> int:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(md, encoding="utf-8")
     print(md)
+    return 0
+
+
+def mat_main(args: argparse.Namespace) -> int:
+    from rai.bench.mat_scale import run
+
+    try:
+        cfg = load_config()
+    except ConfigError as exc:
+        print(f"config error: {exc}")
+        return 2
+    setup_logging(cfg, "rai-bench-mat")
+    methods = {}
+    for name in [m.strip() for m in args.methods.split(",") if m.strip()]:
+        # COLMAP sees the full images (the mat adds texture); VGGT uses masks to filter points
+        m = get_reconstructor(name, max_dense_images=36) if name == "colmap" else \
+            get_reconstructor(name, max_frames=28) if name == "vggt" else get_reconstructor(name)
+        ok, why = m.available()
+        if not ok:
+            print(f"{name} unavailable: {why}")
+            return 2
+        methods[name] = (m, name != "colmap")
+    objects = None if args.objects == "all" else args.objects.split(",")
+    rows = run(cfg, methods, objects, args.out)
+    print(f"{len(rows)} rows -> {args.out}")
     return 0
 
 

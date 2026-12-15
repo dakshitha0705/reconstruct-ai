@@ -37,6 +37,9 @@ class ReconOutput:
     n_registered: int = 0
     # input image index -> estimated camera centre (method frame)
     camera_centers: dict[int, list[float]] = field(default_factory=dict)
+    # input image index -> {"K": 3x3 (original image pixels, pixel centres at +0.5),
+    #                       "T_world_cam": 4x4 camera-to-world, OpenCV axes, method frame}
+    cameras: dict[int, dict[str, list]] = field(default_factory=dict)
     points_path: str | None = None  # PLY, method frame
     n_points: int = 0
     runtime_s: float = 0.0
@@ -59,6 +62,7 @@ class ReconOutput:
     def load(cls, path: Path) -> ReconOutput:
         d = json.loads(path.read_text(encoding="utf-8"))
         d["camera_centers"] = {int(k): v for k, v in d["camera_centers"].items()}
+        d["cameras"] = {int(k): v for k, v in d.get("cameras", {}).items()}  # absent before T005
         if d.get("points_path") and not Path(d["points_path"]).is_absolute():
             d["points_path"] = str(path.parent / d["points_path"])
         return cls(**d)

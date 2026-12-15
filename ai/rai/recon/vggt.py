@@ -321,6 +321,13 @@ class VggtReconstructor(Reconstructor):
         out.notes.update(conf_percentile=self.conf_percentile, conf_threshold=thresh)
         out.camera_centers = {i: camera_center(extr[j]).tolist()
                               for j, i in enumerate(pred.used)}
+        w, h = pred.orig_size
+        for j, i in enumerate(pred.used):
+            T = np.eye(4)
+            T[:3, :3] = extr[j][:3, :3].T
+            T[:3, 3] = camera_center(extr[j])
+            out.cameras[i] = {"K": intrinsics_to_original(intr[j], w, h).tolist(),
+                              "T_world_cam": T.tolist()}
         out.n_registered = len(pred.used)
         path = inp.work_dir / "points.ply"
         write_points(path, world[keep], pred.rgb[keep])
