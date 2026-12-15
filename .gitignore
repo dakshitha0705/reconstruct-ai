@@ -16,8 +16,7 @@ node_modules/
 .expo/
 
 # data, models, large binaries (live under RAI_DATA_ROOT, never in git)
-data/
-!ai/rai/data/
+/data/
 *.ckpt
 *.pth
 *.pt
