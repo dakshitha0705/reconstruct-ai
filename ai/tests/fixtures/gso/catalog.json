@@ -1,0 +1,16 @@
+[
+ {
+  "name": "Fixture_Bean",
+  "owner": "GoogleResearch",
+  "filesize": 0,
+  "license_name": "Test fixture licence",
+  "license_url": "https://example.invalid/test-fixture-licence"
+ },
+ {
+  "name": "Fixture_Bean_mm",
+  "owner": "GoogleResearch",
+  "filesize": 0,
+  "license_name": "Test fixture licence",
+  "license_url": "https://example.invalid/test-fixture-licence"
+ }
+]
