@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -80,8 +82,9 @@ def test_benchmark_end_to_end_with_fake_methods(converted_gso, cfg):
     md = summary_markdown(rows, {"title": "T", "date": "d", "command": "c", "commit": "x",
                                  "csv": str(csv_path), "env": {"gpu": "none"},
                                  "limitations": ["synthetic"]})
-    assert "| perfect | 36 | 2/2 |" in md
-    assert "| broken | 8 | 0/2 |" in md
+    assert "| perfect | 36 | 2 / 0 / 0 |" in md
+    assert "| broken | 8 | 0 / 0 / 2 |" in md
+    assert all(r["bad_pose"] == "0" and float(r["cam_rmse_rel"]) < 1e-6 for r in perfect)
     assert "Failures (4 of 8 runs)" in md
     assert "- synthetic" in md
 
@@ -89,6 +92,47 @@ def test_benchmark_end_to_end_with_fake_methods(converted_gso, cfg):
     again = read_csv(run_benchmark(cfg, {"perfect": AlwaysFails()}, [36],
                                    out_dir=cfg.data_root / "bench" / "t2"))
     assert all(r["status"] == "ok" for r in again)
+
+
+def test_bad_pose_runs_are_flagged_and_kept_out_of_the_medians(converted_gso, cfg):
+    class ScrambledCams(PerfectFake):
+        """Right geometry, but camera centres are a permutation: poses are wrong."""
+
+        name = "scrambled"
+
+        def reconstruct(self, inp):
+            out = super().reconstruct(inp)
+            keys = sorted(out.camera_centers)
+            vals = [out.camera_centers[k] for k in keys]
+            out.camera_centers = dict(zip(keys, vals[1:] + vals[:1], strict=True))
+            return out
+
+    csv_path = run_benchmark(cfg, {"perfect": PerfectFake(), "scrambled": ScrambledCams()},
+                             [8], out_dir=cfg.data_root / "bench" / "bp")
+    rows = read_csv(csv_path)
+    scr = [r for r in rows if r["method"] == "scrambled"]
+    assert scr and all(r["status"] == "ok" and r["bad_pose"] == "1" for r in scr)
+    assert all(float(r["cam_rmse_rel"]) > 0.25 for r in scr)
+    md = summary_markdown(rows, {"title": "T", "date": "d", "command": "c", "commit": "x",
+                                 "csv": str(csv_path), "env": {}, "limitations": []})
+    assert "| scrambled | 8 | 0 / 2 / 0 | 1.00 | n/a | n/a |" in md
+    assert "| perfect | 8 | 2 / 0 / 0 |" in md
+    assert "## Bad-pose runs (2 of 4 runs; excluded from the tables)" in md
+    assert md.count("(BAD POSE)") == 2
+
+
+def test_result_paths_are_relative_and_relocatable(tmp_path):
+    run = tmp_path / "a" / "run"
+    write_points(run / "work" / "points.ply", np.zeros((3, 3)))
+    out = ReconOutput(method="m", status="ok", points_path=str(run / "work" / "points.ply"))
+    out.save(run / "result.json")
+    assert '"points_path": "work/points.ply"' in (run / "result.json").read_text()
+    moved = tmp_path / "b" / "run"
+    moved.parent.mkdir()
+    run.rename(moved)
+    loaded = ReconOutput.load(moved / "result.json")
+    assert Path(loaded.points_path).is_file()
+    assert Path(loaded.points_path).parent.parent == moved
 
 
 def test_too_few_cameras_is_a_failure(converted_gso, cfg):

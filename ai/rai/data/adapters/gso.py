@@ -51,7 +51,7 @@ from rai.data.record import (
     is_safe_relpath,
 )
 from rai.data.registry import DatasetEntry, Registry, utc_now
-from rai.data.render import MeshRenderer, fit_radius, orbit_rig
+from rai.data.render import Camera, MeshRenderer, fit_radius, orbit_rig
 from rai.geometry.io import save_glb
 
 log = logging.getLogger(__name__)
@@ -137,17 +137,67 @@ class HttpFuelClient:
 # --------------------------------------------------------------------------- helpers
 @dataclass(frozen=True)
 class RenderSettings:
+    """Camera rig for synthetic captures.
+
+    ``orbit`` (T001 default): sparse rings, square images. ``video`` (:meth:`video`): dense,
+    small steps between consecutive frames like a phone video walked around the object.
+    Frames are ordered ring by ring, azimuth increasing (capture order).
+    """
+
     views: int = 36
     elevations_deg: tuple[float, ...] = (0.0, 30.0, 60.0)
-    image_size: int = 512
-    fov_deg: float = 40.0
+    image_size: int = 512  # image width in pixels
+    fov_deg: float = 40.0  # horizontal field of view
+    aspect: float = 1.0  # height / width
+    margin: float = 1.15  # bounding sphere radius x margin fits the narrower field of view
+    rig: str = "orbit"
 
     def __post_init__(self) -> None:
         if self.views <= 0 or self.views % len(self.elevations_deg):
             raise ValueError(f"views ({self.views}) must be a positive multiple of the number "
                              f"of elevations ({len(self.elevations_deg)})")
-        if self.image_size < 16:
-            raise ValueError("image_size must be >= 16")
+        if self.image_size < 16 or self.height < 16:
+            raise ValueError("image width and height must be >= 16")
+        if not 0.25 <= self.aspect <= 4:
+            raise ValueError("aspect must be within [0.25, 4]")
+        if self.margin < 1:
+            raise ValueError("margin must be >= 1 (object must fit in the frame)")
+        if self.rig not in RIGS:
+            raise ValueError(f"unknown rig {self.rig!r}; available: {', '.join(RIGS)}")
+
+    @classmethod
+    def video(cls) -> RenderSettings:
+        """3 height rings x 72 azimuths (5 degree steps) = 216 frames, 768x576 (4:3)."""
+        return cls(views=216, elevations_deg=(10.0, 30.0, 50.0), image_size=768, fov_deg=50.0,
+                   aspect=0.75, margin=1.05, rig="video")
+
+    @property
+    def width(self) -> int:
+        return self.image_size
+
+    @property
+    def height(self) -> int:
+        return int(round(self.image_size * self.aspect))
+
+    @property
+    def narrow_fov_deg(self) -> float:
+        """Field of view along the shorter image side."""
+        h = np.radians(self.fov_deg) / 2
+        return float(np.degrees(2 * np.arctan(np.tan(h) * min(1.0, self.aspect))))
+
+    @property
+    def dataset_name(self) -> str:
+        """Processed dataset folder/registry name: each rig is its own processed dataset."""
+        return "gso" if self.rig == "orbit" else f"gso-{self.rig}"
+
+    def cameras(self, vertices: np.ndarray) -> list[Camera]:
+        center, radius = fit_radius(vertices, self.narrow_fov_deg, self.margin)
+        n_az = self.views // len(self.elevations_deg)
+        return orbit_rig(center, radius, self.elevations_deg, n_az, self.width, self.height,
+                         self.fov_deg)
+
+
+RIGS = ("orbit", "video")
 
 
 def selection_key(name: str, seed: int) -> str:
@@ -277,10 +327,7 @@ def convert_model(
             uv=None if texture_img is None else np.asarray(uv),
             texture=None if texture_img is None else np.asarray(texture_img),
         )
-        center, radius = fit_radius(vertices, settings.fov_deg)
-        n_az = settings.views // len(settings.elevations_deg)
-        cams = orbit_rig(center, radius, settings.elevations_deg, n_az, settings.image_size,
-                         settings.image_size, settings.fov_deg)
+        cams = settings.cameras(vertices)
         images: list[ImageEntry] = []
         for i, cam in enumerate(cams):
             res = renderer.render(cam)
@@ -301,7 +348,7 @@ def convert_model(
         log.warning("%s: licence in metadata.pbtxt (%r) differs from Fuel API (%r); "
                     "recording the Fuel API value", name, pb["license"], meta["license_name"])
     record = Record(
-        object_id=f"gso:{name}", source="gso", source_id=name,
+        object_id=f"{settings.dataset_name}:{name}", source=settings.dataset_name, source_id=name,
         license=meta["license_name"], license_url=meta["license_url"],
         category=pb["category"], units="m", scale_known=True,
         images=images, gt_mesh="mesh/gt.glb",
@@ -358,8 +405,12 @@ class GsoAdapter(DatasetAdapter):
         return self.raw_dir / "models"
 
     @property
+    def dataset_name(self) -> str:
+        return self.render.dataset_name
+
+    @property
     def processed_dir(self) -> Path:
-        return self.config.processed_dir(self.name)
+        return self.config.processed_dir(self.dataset_name)
 
     # catalogue
     def catalog(self, refresh: bool = False) -> list[dict[str, Any]]:
@@ -403,7 +454,7 @@ class GsoAdapter(DatasetAdapter):
     def processed_estimate(self, raw_bytes: int) -> int:
         s = self.render
         return int(GLB_BYTES_PER_RAW_BYTE * raw_bytes
-                   + s.views * s.image_size**2 * PNG_BYTES_PER_PIXEL)
+                   + s.views * s.width * s.height * PNG_BYTES_PER_PIXEL)
 
     def estimate_size(self, n: int) -> SizeEstimate:
         sel = self.select(n)
@@ -504,7 +555,7 @@ class GsoAdapter(DatasetAdapter):
         versions = sorted({str(m["resource_version"]) for m in metas})
         reg = Registry.load(self.config.registry_path)
         entry = DatasetEntry(
-            name=self.name,
+            name=self.dataset_name,
             version="fuel-resource-version:" + ",".join(versions) if versions else "",
             license=" | ".join(lic for lic, _ in licenses),
             license_url=" | ".join(url for _, url in licenses),
@@ -512,7 +563,9 @@ class GsoAdapter(DatasetAdapter):
             bytes=budget.dir_size(self.raw_dir) + budget.dir_size(self.processed_dir),
             objects=names,
             notes=(f"objects chosen by sha256('<seed>:<name>') order, seed={self.seed}; "
-                   "licence per object from the Fuel API, also stored in each record.json"),
+                   "licence per object from the Fuel API, also stored in each record.json; "
+                   f"render rig {self.render.rig!r} ({self.render.views} views, "
+                   f"{self.render.width}x{self.render.height}); raw zips under raw/gso"),
         )
         reg.upsert(entry)
         reg.save()
