@@ -41,9 +41,18 @@ from rai.data.adapters.base import (
     DownloadResult,
     SizeEstimate,
 )
-from rai.data.record import MAX_EXTENT_M, MIN_EXTENT_M, ImageEntry, Record, is_safe_relpath
+from rai.data.depth import save_depth_png
+from rai.data.record import (
+    MAX_EXTENT_M,
+    MIN_EXTENT_M,
+    Attribution,
+    ImageEntry,
+    Record,
+    is_safe_relpath,
+)
 from rai.data.registry import DatasetEntry, Registry, utc_now
 from rai.data.render import MeshRenderer, fit_radius, orbit_rig
+from rai.geometry.io import save_glb
 
 log = logging.getLogger(__name__)
 
@@ -258,11 +267,10 @@ def convert_model(
         (staging / "mesh").mkdir()
         (staging / "images").mkdir()
         (staging / "masks").mkdir()
+        (staging / "depth").mkdir()
 
-        visual = (trimesh.visual.TextureVisuals(uv=np.asarray(uv), image=texture_img)
-                  if texture_img is not None else None)
-        gt = trimesh.Trimesh(vertices=vertices, faces=faces, visual=visual, process=False)
-        gt.export(staging / "mesh" / "gt.glb")
+        save_glb(staging / "mesh" / "gt.glb", vertices, faces,
+                 uv=None if texture_img is None else np.asarray(uv), texture=texture_img)
 
         renderer = MeshRenderer(
             vertices, faces,
@@ -279,10 +287,12 @@ def convert_model(
             if not res.mask.any():
                 raise ConversionError(f"view {i} rendered empty")
             img_rel, mask_rel = f"images/{i:03d}.png", f"masks/{i:03d}.png"
+            depth_rel = f"depth/{i:03d}.png"
             Image.fromarray(res.rgb).save(staging / img_rel)
             Image.fromarray(res.mask.astype(np.uint8) * 255).save(staging / mask_rel)
+            save_depth_png(staging / depth_rel, res.depth, res.mask)
             images.append(ImageEntry(
-                path=img_rel, mask=mask_rel, K=cam.K.tolist(),
+                path=img_rel, mask=mask_rel, depth=depth_rel, K=cam.K.tolist(),
                 T_world_cam=cam.T_world_cam.tolist(), synthetic=True,
                 width=cam.width, height=cam.height,
             ))
@@ -294,7 +304,13 @@ def convert_model(
         object_id=f"gso:{name}", source="gso", source_id=name,
         license=meta["license_name"], license_url=meta["license_url"],
         category=pb["category"], units="m", scale_known=True,
-        images=images, gt_mesh="mesh/gt.glb", attribution=pb["copyright"],
+        images=images, gt_mesh="mesh/gt.glb",
+        attribution=Attribution(
+            text=(f"{name}" + (f", {pb['copyright']}" if pb["copyright"] else "")
+                  + f" Google Scanned Objects, {SOURCE_URL}"),
+            license=meta["license_name"], license_url=meta["license_url"],
+        ),
+        split="test",  # no training yet; real splits come with cross-dataset dedup (T008)
     )
     problems = record.problems()
     if problems:

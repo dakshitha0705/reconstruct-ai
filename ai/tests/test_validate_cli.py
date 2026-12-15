@@ -2,11 +2,11 @@ import json
 
 import numpy as np
 import pytest
-import trimesh
 
 from rai.data import cli
 from rai.data.adapters import gso as gso_mod
 from rai.data.validate import validate_all
+from rai.geometry.io import load_glb, save_glb
 
 
 def errors(cfg):
@@ -47,9 +47,8 @@ def test_flipped_camera_is_reported(converted_gso, cfg):
 
 def test_wrong_units_are_reported(converted_gso, cfg):
     glb = cfg.processed_dir("gso") / "Fixture_Bean" / "mesh" / "gt.glb"
-    mesh = trimesh.load(glb, force="mesh")
-    mesh.apply_scale(1000.0)  # as if left in millimetres
-    mesh.export(glb)
+    mesh = load_glb(glb)
+    save_glb(glb, np.asarray(mesh.vertices) * 1000.0, mesh.faces)  # as if left in millimetres
     assert any("wrong units" in p.message for p in errors(cfg))
 
 
@@ -96,3 +95,17 @@ def test_cli_download_refuses_over_budget(cli_env, monkeypatch, capsys):
 
 def test_cli_unknown_dataset(cli_env):
     assert cli.main(["info", "nope"]) == 2
+
+
+def test_cli_credits(converted_gso, cli_env, capsys):
+    assert cli.main(["credits"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("CREDITS")
+    assert "## gso" in out
+    assert "Fixture_Bean, Synthetic test fixture" in out
+    assert "Licence: Test fixture licence <https://example.invalid/test-fixture-licence>" in out
+
+
+def test_missing_depth_is_reported(converted_gso, cfg):
+    (cfg.processed_dir("gso") / "Fixture_Bean" / "depth" / "002.png").unlink()
+    assert any("002.png" in p.message for p in errors(cfg))

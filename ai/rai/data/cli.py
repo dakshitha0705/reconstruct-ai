@@ -11,10 +11,32 @@ from dataclasses import asdict
 from rai.config import ConfigError, load_config, setup_logging
 from rai.data import budget
 from rai.data.adapters import available, get_adapter
+from rai.data.record import Record
 from rai.data.registry import Registry
 from rai.data.validate import validate_all
 
 log = logging.getLogger("rai.data.cli")
+
+
+def credits_text(cfg, dataset: str | None = None) -> str:  # noqa: ANN001
+    """CREDITS list from the attribution stored in every processed record."""
+    reg = Registry.load(cfg.registry_path)
+    root = cfg.data_root / "processed"
+    names = [dataset] if dataset else sorted(p.name for p in root.iterdir() if p.is_dir()) \
+        if root.exists() else []
+    lines = ["CREDITS", ""]
+    for ds in names:
+        entry = reg.get(ds)
+        lines.append(f"## {ds}" + (f" ({entry.source_url})" if entry else ""))
+        for path in sorted((root / ds).glob("*/record.json")):
+            rec = Record.load(path)
+            a = rec.attribution
+            if a is None:
+                lines.append(f"- {rec.object_id}: NO ATTRIBUTION RECORDED")
+            else:
+                lines.append(f"- {a.text}. Licence: {a.license} <{a.license_url}>")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,6 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--views", type=int, default=36)
     c.add_argument("--size", type=int, default=512, help="image width/height in pixels")
     c.add_argument("--overwrite", action="store_true")
+    cr = sub.add_parser("credits", help="print dataset credits (attribution) grouped by dataset")
+    cr.add_argument("dataset", nargs="?")
     v = sub.add_parser("validate", help="check processed records; exit 1 on errors")
     v.add_argument("dataset", nargs="?")
     return p
@@ -71,6 +95,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         for e in reg.datasets.values():
             print(f"- {e.name}: {len(e.objects)} objects, {budget.fmt_bytes(e.bytes)}, "
                   f"version {e.version}, licence {e.license} <{e.license_url}>")
+        return 0
+
+    if args.cmd == "credits":
+        print(credits_text(cfg, args.dataset))
         return 0
 
     if args.cmd == "validate":

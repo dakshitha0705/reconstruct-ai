@@ -6,13 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import trimesh
 from PIL import Image
 
 from rai.config import Config
 from rai.data.record import MAX_EXTENT_M, MIN_EXTENT_M, Record, RecordError
 from rai.data.registry import Registry, RegistryError
 from rai.data.render import Camera, project
+from rai.geometry.io import load_glb
 
 
 @dataclass(frozen=True)
@@ -27,14 +27,15 @@ class Problem:
         return f"{self.severity.upper():7} {where}: {self.message}"
 
 
-def _check_image(path: Path, width: int, height: int, is_mask: bool) -> list[str]:
+def _check_image(path: Path, width: int, height: int, is_mask: bool,
+                 is_depth: bool = False) -> list[str]:
     if not path.is_file():
         return [f"missing file {path.name}"]
     try:
         with Image.open(path) as im:
             im.load()
             size, mode = im.size, im.mode
-            arr = np.asarray(im) if is_mask else None
+            arr = np.asarray(im) if (is_mask or is_depth) else None
     except OSError as exc:
         return [f"unreadable image {path.name}: {exc}"]
     p = []
@@ -45,6 +46,11 @@ def _check_image(path: Path, width: int, height: int, is_mask: bool) -> list[str
             p.append(f"{path.name}: mask mode {mode} (expected L)")
         elif not arr.any():
             p.append(f"{path.name}: mask is empty")
+    if is_depth and arr is not None:
+        if mode not in ("I;16", "I;16B", "I"):
+            p.append(f"{path.name}: depth mode {mode} (expected 16-bit)")
+        elif not arr.any():
+            p.append(f"{path.name}: depth is empty")
     return p
 
 
@@ -78,7 +84,7 @@ def validate_object(obj_dir: Path, dataset: str) -> list[Problem]:
         err(f"missing file {rec.gt_mesh}")
     else:
         try:
-            mesh = trimesh.load(obj_dir / rec.gt_mesh, force="mesh")
+            mesh = load_glb(obj_dir / rec.gt_mesh)
         except Exception as exc:  # noqa: BLE001 - any loader failure is a data problem
             err(f"gt_mesh unreadable: {exc}")
             mesh = None
@@ -100,6 +106,10 @@ def validate_object(obj_dir: Path, dataset: str) -> list[Problem]:
             err(f"images[{i}]: {msg}")
         if img.mask is not None:
             for msg in _check_image(obj_dir / img.mask, img.width, img.height, is_mask=True):
+                err(f"images[{i}]: {msg}")
+        if img.depth is not None:
+            for msg in _check_image(obj_dir / img.depth, img.width, img.height, is_mask=False,
+                                    is_depth=True):
                 err(f"images[{i}]: {msg}")
         if center is not None and not rec.problems():
             cam = Camera(K=np.asarray(img.K), T_world_cam=np.asarray(img.T_world_cam),

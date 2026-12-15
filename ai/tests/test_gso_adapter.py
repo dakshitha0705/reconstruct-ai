@@ -3,7 +3,6 @@ import zipfile
 
 import numpy as np
 import pytest
-import trimesh
 from PIL import Image
 
 from rai.config import Config
@@ -12,6 +11,7 @@ from rai.data.adapters.gso import GsoAdapter, parse_metadata_pbtxt, parse_sdf, s
 from rai.data.record import Record
 from rai.data.registry import Registry
 from rai.data.render import Camera, MeshRenderer, project
+from rai.geometry.io import load_glb
 
 
 def dilate1(mask: np.ndarray) -> np.ndarray:
@@ -31,7 +31,7 @@ def visible_vertices_in_mask(obj_dir, perturb=None) -> tuple[int, int, list[floa
     tolerance. A real pose error moves points many pixels (see the wrong-pose test).
     """
     rec = Record.load(obj_dir / "record.json")
-    mesh = trimesh.load(obj_dir / rec.gt_mesh, force="mesh")
+    mesh = load_glb(obj_dir / rec.gt_mesh)
     verts = np.asarray(mesh.vertices, dtype=np.float64)
     renderer = MeshRenderer(verts, np.asarray(mesh.faces))
     inside = total = 0
@@ -157,7 +157,7 @@ def test_convert_writes_valid_records(converted_gso: GsoAdapter, cfg):
 
 def test_units_normalised_to_metres(converted_gso: GsoAdapter, cfg):
     def extents(name):
-        m = trimesh.load(cfg.processed_dir("gso") / name / "mesh" / "gt.glb", force="mesh")
+        m = load_glb(cfg.processed_dir("gso") / name / "mesh" / "gt.glb")
         return m.extents
 
     metres, from_mm = extents("Fixture_Bean"), extents("Fixture_Bean_mm")
@@ -238,3 +238,40 @@ def test_replace_with_retry_survives_transient_lock(tmp_path, monkeypatch):
                         lambda a, b: (_ for _ in ()).throw(PermissionError("locked")))
     with pytest.raises(PermissionError):
         gso_mod.replace_with_retry(src, tmp_path / "c", attempts=2)
+
+
+def test_depth_backprojects_onto_mesh_surface(converted_gso, cfg):
+    """Stored depth (16-bit mm) back-projected with stored K/T lies within 1 mm of the mesh."""
+    import open3d as o3d
+
+    from rai.data.depth import load_depth_png
+
+    for name in ("Fixture_Bean", "Fixture_Bean_mm"):
+        obj = cfg.processed_dir("gso") / name
+        rec = Record.load(obj / "record.json")
+        mesh = load_glb(obj / rec.gt_mesh)
+        scene = o3d.t.geometry.RaycastingScene()
+        scene.add_triangles(o3d.core.Tensor(np.asarray(mesh.vertices, np.float32)),
+                            o3d.core.Tensor(np.asarray(mesh.faces, np.uint32)))
+        worst = 0.0
+        for img in rec.images:
+            depth = load_depth_png(obj / img.depth)
+            mask = np.asarray(Image.open(obj / img.mask)) > 0
+            assert np.array_equal(depth > 0, mask)
+            rows, cols = np.nonzero(depth)
+            pix = np.stack([cols + 0.5, rows + 0.5, np.ones(rows.size)], 1)
+            pc = (pix @ np.linalg.inv(np.asarray(img.K)).T) * depth[rows, cols][:, None]
+            T = np.asarray(img.T_world_cam)
+            pw = pc @ T[:3, :3].T + T[:3, 3]
+            d = scene.compute_distance(o3d.core.Tensor(pw.astype(np.float32))).numpy()
+            worst = max(worst, float(d.max()))
+        assert worst < 0.001, f"{name}: max distance {worst * 1000:.3f} mm"
+
+
+def test_records_have_frame_split_and_attribution(converted_gso):
+    for rec in converted_gso.iter_records():
+        assert rec.frame == "z_up_m" and rec.split == "test" and rec.dedup_group is None
+        assert rec.attribution.license == rec.license
+        assert rec.attribution.license_url == rec.license_url
+        assert rec.source_id in rec.attribution.text
+        assert all(i.depth for i in rec.images)

@@ -2,8 +2,10 @@
 
 Conventions
 -----------
-- World frame: right-handed, metres, **+Z up** (same as the calibration mat).
-  Ground-truth meshes (``gt_mesh``) are stored in this frame.
+- World frame (``frame: "z_up_m"``): right-handed, metres, **+Z up** (same as the
+  calibration mat). All K/T and coordinates in the record use this frame. GLB files on
+  disk follow glTF (+Y up); read/write them only via :mod:`rai.geometry.io`.
+- ``depth``: 16-bit PNG, camera z-depth in millimetres, 0 = no data.
 - ``K``: 3x3 pinhole intrinsics in pixels; pixel (col, row) has its centre at
   (col + 0.5, row + 0.5).
 - ``T_world_cam``: 4x4 rigid camera-to-world pose, OpenCV camera axes
@@ -22,7 +24,9 @@ from typing import Any
 
 import numpy as np
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+FRAMES = {"z_up_m"}
+DEPTH_UNITS_PER_M = 1000  # depth PNG stores millimetres
 UNITS = {"m"}
 SPLITS = {"train", "val", "test"}
 DAMAGE_TYPES = {"missing_region", "fracture", "chip"}
@@ -47,6 +51,14 @@ class ImageEntry:
     width: int
     height: int
     mask: str | None = None
+    depth: str | None = None
+
+
+@dataclass(frozen=True)
+class Attribution:
+    text: str
+    license: str
+    license_url: str
 
 
 @dataclass(frozen=True)
@@ -71,7 +83,8 @@ class Record:
     damage: Damage | None = None
     split: str | None = None
     dedup_group: str | None = None
-    attribution: str | None = None
+    attribution: Attribution | None = None
+    frame: str = "z_up_m"
     schema_version: int = SCHEMA_VERSION
 
     # ---------------------------------------------------------------- JSON
@@ -97,9 +110,10 @@ class Record:
         try:
             images = [ImageEntry(**img) for img in d.get("images", [])]
             damage = Damage(**d["damage"]) if d.get("damage") else None
+            attribution = Attribution(**d["attribution"]) if d.get("attribution") else None
         except TypeError as exc:
-            raise RecordError(f"bad image/damage entry: {exc}") from exc
-        return cls(**{**d, "images": images, "damage": damage})
+            raise RecordError(f"bad image/damage/attribution entry: {exc}") from exc
+        return cls(**{**d, "images": images, "damage": damage, "attribution": attribution})
 
     @classmethod
     def from_json(cls, text: str) -> Record:
@@ -131,6 +145,12 @@ class Record:
             p.append("license_url is empty")
         if self.units not in UNITS:
             p.append(f"units {self.units!r} not in {sorted(UNITS)}")
+        if self.frame not in FRAMES:
+            p.append(f"frame {self.frame!r} not in {sorted(FRAMES)}")
+        if self.schema_version != SCHEMA_VERSION:
+            p.append(f"schema_version {self.schema_version} != {SCHEMA_VERSION} (re-convert)")
+        if self.attribution is not None and not self.attribution.text.strip():
+            p.append("attribution.text is empty")
         if self.split is not None and self.split not in SPLITS:
             p.append(f"split {self.split!r} not in {sorted(SPLITS)}")
         if self.damage is not None:
@@ -138,7 +158,8 @@ class Record:
                 p.append(f"damage.type {self.damage.type!r} not in {sorted(DAMAGE_TYPES)}")
             if self.damage.source not in DAMAGE_SOURCES:
                 p.append(f"damage.source {self.damage.source!r} not in {sorted(DAMAGE_SOURCES)}")
-        for rel in [self.gt_mesh] + [i.path for i in self.images] + [i.mask for i in self.images]:
+        rels = [self.gt_mesh] + [r for i in self.images for r in (i.path, i.mask, i.depth)]
+        for rel in rels:
             if rel is not None and not is_safe_relpath(rel):
                 p.append(f"path {rel!r} must be relative and stay inside the object folder")
         for idx, img in enumerate(self.images):
