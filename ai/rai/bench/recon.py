@@ -171,6 +171,10 @@ def run_benchmark(
                 }
                 try:
                     row.update(evaluate(out, rec, views, gt))
+                except MemoryError as exc:
+                    write_csv(csv_path, rows)
+                    raise TransientRunError(f"evaluation of {name} {rec.source_id} {k}: "
+                                            f"host memory exhausted ({exc})") from exc
                 except Exception as exc:  # noqa: BLE001 - an eval failure is a recorded result
                     row["status"], row["reason"] = "failed", f"evaluation error: {exc}"
                 rows.append(row)

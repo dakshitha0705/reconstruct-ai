@@ -104,3 +104,13 @@ def test_vggt_instances_share_one_loaded_model():
         assert a._load() is sentinel and b._load() is sentinel
     finally:
         VggtReconstructor._shared = old
+
+
+def test_transient_error_classification():
+    from rai.recon.vggt import is_transient_error
+
+    assert is_transient_error("CUDA error: out of memory")
+    assert is_transient_error("[WinError 1455] The paging file is too small for this operation")
+    assert is_transient_error("Unable to allocate 225. KiB for an array")
+    assert not is_transient_error("no valid points (masks/confidence removed everything)")
+    assert not is_transient_error("mask shape (8, 518, 518) != prediction (8, 392, 518)")
