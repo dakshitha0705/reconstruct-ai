@@ -12,10 +12,13 @@ dependencies = [
     "trimesh>=4.0",
     "open3d>=0.18",
     "pillow>=10.0",
+    "scipy>=1.11",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.5"]
+# GPU reconstruction (VGGT itself is installed separately, see ai/README.md)
+recon = ["torch>=2.3", "huggingface_hub>=0.20", "safetensors>=0.4", "einops>=0.7"]
 
 [tool.setuptools.packages.find]
 include = ["rai*"]
