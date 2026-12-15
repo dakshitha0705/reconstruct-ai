@@ -40,6 +40,10 @@ LIMITATIONS = [
     "VGGT and VGGT+BA run on the same fixed number of evenly spaced frames (--vggt-frames), "
     "additionally capped by free VRAM at run time (recorded per run as frames_used). With more "
     "input views than that, VGGT sees fewer frames than COLMAP.",
+    "COLMAP: SfM registers all input frames; dense patch-match depth is computed on at most "
+    "--colmap-dense-refs evenly spaced registered frames, each matched against any registered "
+    "frame (keyframe MVS, as for video). With <= that many views every frame is a reference, "
+    "as in T002.",
     "VGGT+BA: SIFT tracks are triangulated and bundle-adjusted only on VGGT's frames; points "
     "are VGGT depth re-posed with the refined cameras (not COLMAP dense stereo).",
 ]
@@ -67,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--from-csv", type=Path, help="only rebuild the report from an existing CSV")
     r.add_argument("--vggt-frames", type=int, default=28,
                    help="fixed frame count for vggt/vggt_ba (still capped by free VRAM)")
+    r.add_argument("--colmap-dense-refs", type=int, default=36,
+                   help="COLMAP: dense depth on at most this many evenly spaced registered "
+                        "frames (SfM still uses all frames); 0 = all")
     r.add_argument("--title", help="report title")
     args = p.parse_args(argv)
 
@@ -87,7 +94,8 @@ def main(argv: list[str] | None = None) -> int:
         vggt = VggtReconstructor(max_frames=args.vggt_frames)
         for name in [m.strip() for m in args.methods.split(",") if m.strip()]:
             m = vggt if name == "vggt" else get_reconstructor(name, vggt=vggt) \
-                if name == "vggt_ba" else get_reconstructor(name)
+                if name == "vggt_ba" else get_reconstructor(name) if name != "colmap" \
+                else get_reconstructor(name, max_dense_images=args.colmap_dense_refs)
             ok, why = m.available()
             if not ok:
                 print(f"{name} unavailable: {why}")
@@ -101,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     setup = []
     if not args.from_csv:
         setup.append(f"vggt/vggt_ba frames: {args.vggt_frames} (capped by free VRAM)")
+        setup.append(f"COLMAP dense reference frames: at most {args.colmap_dense_refs or 'all'}")
     try:
         from rai.recon.colmap import ColmapReconstructor
 

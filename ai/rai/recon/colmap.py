@@ -72,6 +72,25 @@ def failure_hint(log_path: Path) -> str:
     return f": {'; '.join(hits)}" if hits else ""
 
 
+def limit_dense_references(stereo_dir: Path, max_images: int) -> list[str]:
+    """Keep at most ``max_images`` evenly spaced reference images in COLMAP's
+    ``patch-match.cfg`` and ``fusion.cfg``; sources stay ``__auto__`` (any registered image).
+
+    Video input has hundreds of near-duplicate frames: SfM uses all of them, dense depth is
+    computed on keyframes only (as a video pipeline would). Returns the kept references.
+    """
+    pm = stereo_dir / "patch-match.cfg"
+    lines = [ln for ln in pm.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    pairs = list(zip(lines[0::2], lines[1::2], strict=True))
+    if len(pairs) > max_images:
+        keep = {int(i) for i in np.floor(np.arange(max_images) * len(pairs) / max_images)}
+        pairs = [pr for i, pr in enumerate(pairs) if i in keep]
+    pm.write_text("".join(f"{a}\n{b}\n" for a, b in pairs), encoding="utf-8")
+    refs = [a for a, _ in pairs]
+    (stereo_dir / "fusion.cfg").write_text("".join(f"{r}\n" for r in refs), encoding="utf-8")
+    return refs
+
+
 def quat_to_rot(q: np.ndarray) -> np.ndarray:
     w, x, y, z = q / np.linalg.norm(q)
     return np.array([
@@ -84,10 +103,12 @@ def quat_to_rot(q: np.ndarray) -> np.ndarray:
 class ColmapReconstructor(Reconstructor):
     name = "colmap"
 
-    def __init__(self, binary: str | Path | None = None, keep_dense: bool = False) -> None:
+    def __init__(self, binary: str | Path | None = None, keep_dense: bool = False,
+                 max_dense_images: int | None = None) -> None:
         raw = binary or os.environ.get(ENV_COLMAP_BIN, "")
         self.binary = Path(raw) if raw else None
         self.keep_dense = keep_dense
+        self.max_dense_images = max_dense_images
         self._opts: dict[str, str] | None = None
 
     def available(self) -> tuple[bool, str]:
@@ -197,6 +218,9 @@ class ColmapReconstructor(Reconstructor):
                 self._run(log_path, "image_undistorter", "--image_path", str(img_dir),
                           "--input_path", str(best), "--output_path", str(dense),
                           "--output_type", "COLMAP")
+                if self.max_dense_images:
+                    refs = limit_dense_references(dense / "stereo", self.max_dense_images)
+                    out.notes["dense_reference_images"] = len(refs)
                 self._run(log_path, "patch_match_stereo", "--workspace_path", str(dense),
                           "--PatchMatchStereo.geom_consistency", "1")
                 self._run(log_path, "stereo_fusion", "--workspace_path", str(dense),

@@ -232,3 +232,17 @@ def test_vggt_ba_runs_through_colmap_on_fixture(converted_gso, cfg):
             assert out.notes["ba_points3d"] >= 50 and out.notes["ba_observed_images"] >= 3
         else:
             assert out.reason.startswith("bundle adjustment:"), out.reason
+
+
+def test_limit_dense_references_keeps_evenly_spaced_keyframes(tmp_path):
+    from rai.recon.colmap import limit_dense_references
+
+    names = [f"{i:03d}.png" for i in range(216)]
+    (tmp_path / "patch-match.cfg").write_text("".join(f"{n}\n__auto__, 20\n" for n in names))
+    (tmp_path / "fusion.cfg").write_text("".join(f"{n}\n" for n in names))
+    refs = limit_dense_references(tmp_path, 36)
+    assert refs == names[::6]
+    pm = (tmp_path / "patch-match.cfg").read_text().splitlines()
+    assert pm[0::2] == refs and set(pm[1::2]) == {"__auto__, 20"}
+    assert (tmp_path / "fusion.cfg").read_text().splitlines() == refs
+    assert limit_dense_references(tmp_path, 100) == refs  # fewer than the cap: unchanged
