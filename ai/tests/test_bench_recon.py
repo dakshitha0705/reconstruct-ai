@@ -213,3 +213,22 @@ def test_vggt_reconstructs_fixture(converted_gso, cfg):
         pytest.skip(why)
     rows = read_csv(run_benchmark(cfg, {"vggt": r}, [8], out_dir=cfg.data_root / "bench" / "g"))
     assert all(row["status"] == "ok" for row in rows), rows
+
+
+@pytest.mark.gpu
+def test_vggt_ba_runs_through_colmap_on_fixture(converted_gso, cfg):
+    from rai.recon.vggt_ba import VggtBaReconstructor
+
+    r = VggtBaReconstructor()
+    ok, why = r.available()
+    if not ok:
+        pytest.skip(why)
+    run_benchmark(cfg, {"vggt_ba": r}, [36], out_dir=cfg.data_root / "bench" / "gba")
+    for res in (cfg.data_root / "runs" / "gso" / "vggt_ba").glob("*/36/result.json"):
+        out = ReconOutput.load(res)
+        # The 128-px fixtures may give too few SIFT tracks; then the run must fail with the
+        # BA reason (never silently return plain VGGT). Otherwise BA statistics are recorded.
+        if out.status == "ok":
+            assert out.notes["ba_points3d"] >= 50 and out.notes["ba_observed_images"] >= 3
+        else:
+            assert out.reason.startswith("bundle adjustment:"), out.reason
