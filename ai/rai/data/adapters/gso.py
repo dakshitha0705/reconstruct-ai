@@ -55,10 +55,11 @@ SOURCE_URL = ("https://app.gazebosim.org/GoogleResearch/fuel/collections/"
 USER_AGENT = "reconstruct-ai-data/0.1"
 
 
-# Processed-size estimate. Measured on GSO objects converted with the defaults
-# (see docs/tasks/T001 report); deliberately rounded up.
-GLB_BYTES_PER_RAW_BYTE = 3.0
-PNG_BYTES_PER_PIXEL = 1.5  # RGB image + mask, per view pixel
+# Processed-size estimate with headroom. Measured on 20 GSO objects (seed 0, 36 views,
+# 512 px, 2026-12-15): gt.glb / raw zip max 1.07 (mean 0.96); RGB+mask PNG bytes per
+# view pixel max 0.59 (mean 0.41).
+GLB_BYTES_PER_RAW_BYTE = 1.5
+PNG_BYTES_PER_PIXEL = 1.0
 
 
 class ConversionError(RuntimeError):
@@ -302,8 +303,22 @@ def convert_model(
     record.save(staging / "record.json")
     if out_dir.exists():
         shutil.rmtree(out_dir)
-    os.replace(staging, out_dir)
+    replace_with_retry(staging, out_dir)
     return record
+
+
+def replace_with_retry(src: Path, dst: Path, attempts: int = 6, delay_s: float = 0.25) -> None:
+    """``os.replace`` that retries briefly: on Windows, antivirus/indexers can hold a handle
+    on freshly written files and make a directory rename fail with 'Access is denied'."""
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            log.warning("rename %s -> %s denied, retrying", src.name, dst.name)
+            time.sleep(delay_s * 2**attempt)
 
 
 # --------------------------------------------------------------------------- adapter

@@ -144,7 +144,8 @@ class Record:
         for idx, img in enumerate(self.images):
             if img.width <= 0 or img.height <= 0:
                 p.append(f"images[{idx}]: bad size {img.width}x{img.height}")
-            p += [f"images[{idx}].K: {m}" for m in intrinsics_problems(img.K, img.width, img.height)]
+            k_probs = intrinsics_problems(img.K, img.width, img.height)
+            p += [f"images[{idx}].K: {m}" for m in k_probs]
             p += [f"images[{idx}].T_world_cam: {m}" for m in rigid_problems(img.T_world_cam)]
         return p
 

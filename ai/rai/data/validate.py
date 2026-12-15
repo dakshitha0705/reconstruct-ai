@@ -15,7 +15,6 @@ from rai.data.registry import Registry, RegistryError
 from rai.data.render import Camera, project
 
 
-
 @dataclass(frozen=True)
 class Problem:
     dataset: str

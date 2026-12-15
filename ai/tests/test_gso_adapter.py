@@ -213,3 +213,28 @@ def test_broken_model_fails_alone(gso: GsoAdapter, fuel, cfg):
     assert res.converted == ["Fixture_Bean_mm"]
     assert not (cfg.processed_dir("gso") / "Fixture_Bean").exists()
     assert not (cfg.processed_dir("gso") / "Fixture_Bean.partial").exists()
+
+
+def test_replace_with_retry_survives_transient_lock(tmp_path, monkeypatch):
+    from rai.data.adapters import gso as gso_mod
+
+    src, dst = tmp_path / "a", tmp_path / "b"
+    src.mkdir()
+    real, calls = gso_mod.os.replace, []
+
+    def flaky(a, b):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError("Access is denied")
+        real(a, b)
+
+    monkeypatch.setattr(gso_mod.os, "replace", flaky)
+    monkeypatch.setattr(gso_mod.time, "sleep", lambda _s: None)
+    gso_mod.replace_with_retry(src, dst)
+    assert dst.is_dir() and len(calls) == 3
+    src.mkdir()
+    calls.clear()
+    monkeypatch.setattr(gso_mod.os, "replace",
+                        lambda a, b: (_ for _ in ()).throw(PermissionError("locked")))
+    with pytest.raises(PermissionError):
+        gso_mod.replace_with_retry(src, tmp_path / "c", attempts=2)
