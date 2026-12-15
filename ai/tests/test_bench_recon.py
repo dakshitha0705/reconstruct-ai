@@ -246,3 +246,24 @@ def test_limit_dense_references_keeps_evenly_spaced_keyframes(tmp_path):
     assert pm[0::2] == refs and set(pm[1::2]) == {"__auto__, 20"}
     assert (tmp_path / "fusion.cfg").read_text().splitlines() == refs
     assert limit_dense_references(tmp_path, 100) == refs  # fewer than the cap: unchanged
+
+
+def test_transient_gpu_failures_are_not_cached(converted_gso, cfg):
+    from rai.bench.recon import TransientRunError
+
+    class Flaky(PerfectFake):
+        name = "flaky"
+        calls = 0
+
+        def reconstruct(self, inp):
+            Flaky.calls += 1
+            if Flaky.calls == 1:
+                return ReconOutput(method=self.name, status="failed", reason="CUDA error: oom",
+                                   n_input=len(inp.images), notes={"transient": True})
+            return super().reconstruct(inp)
+
+    with pytest.raises(TransientRunError, match="CUDA error"):
+        run_benchmark(cfg, {"flaky": Flaky()}, [8], out_dir=cfg.data_root / "bench" / "f1")
+    rows = read_csv(run_benchmark(cfg, {"flaky": Flaky()}, [8],
+                                  out_dir=cfg.data_root / "bench" / "f2"))
+    assert all(r["status"] == "ok" for r in rows) and len(rows) == 2

@@ -276,7 +276,10 @@ class VggtReconstructor(Reconstructor):
             except (RuntimeError, ValueError, OSError) as exc:
                 error = str(exc)[:300]
             finally:
-                torch.cuda.empty_cache()
+                try:
+                    torch.cuda.empty_cache()
+                except RuntimeError as exc:  # context already broken by a CUDA error
+                    error = error or f"CUDA error during cleanup: {str(exc)[:160]}"
 
         out.runtime_s = round(timer.elapsed, 2)
         out.peak_vram_mb = out.notes.get("torch_peak_alloc_mb")  # type: ignore[assignment]
@@ -285,6 +288,9 @@ class VggtReconstructor(Reconstructor):
         out.notes.update(weights=f"{REPO_ID}@{REVISION}", weights_license=WEIGHTS_LICENSE)
         if error:
             out.reason = error
+            # A CUDA error can leave this process's GPU context unusable; the benchmark runner
+            # retries such runs in a fresh process instead of caching them as method failures.
+            out.notes["transient"] = "CUDA" in error
             return None
         return pred
 

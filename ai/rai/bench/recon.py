@@ -56,6 +56,11 @@ def view_subset(n_total: int, k: int) -> list[int]:
     return [int(i) for i in np.floor(np.arange(k) * n_total / k)]
 
 
+class TransientRunError(RuntimeError):
+    """A run failed for an environmental reason (e.g. a CUDA error that can poison the
+    process's GPU context). Not cached; rerun the benchmark (it resumes) in a new process."""
+
+
 def run_folder(cfg: Config, dataset: str, method: str, obj: str, views: int) -> Path:
     """Cached run results: ``runs/<dataset>/<method>/<object>/<views>/``."""
     return cfg.data_root / "runs" / dataset / method / obj / str(views)
@@ -150,6 +155,9 @@ def run_benchmark(
                         work_dir=run_dir / "work",
                     )
                     out = method.reconstruct(inp)
+                    if out.notes.get("transient"):
+                        write_csv(csv_path, rows)
+                        raise TransientRunError(f"{name} {rec.source_id} {k} views: {out.reason}")
                     run_dir.mkdir(parents=True, exist_ok=True)
                     out.save(res_path)
                 row: dict[str, object] = {

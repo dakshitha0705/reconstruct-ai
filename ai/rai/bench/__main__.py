@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from rai.bench.recon import (
+    TransientRunError,
     environment,
     git_commit,
     read_csv,
@@ -103,7 +104,12 @@ def main(argv: list[str] | None = None) -> int:
             methods[name] = m
         views = [int(v) for v in args.views.split(",")]
         objects = None if args.objects == "all" else args.objects.split(",")
-        csv_path = run_benchmark(cfg, methods, views, args.dataset, objects, rerun=args.rerun)
+        try:
+            csv_path = run_benchmark(cfg, methods, views, args.dataset, objects,
+                                     rerun=args.rerun)
+        except TransientRunError as exc:
+            print(f"transient failure, rerun to resume in a fresh process: {exc}")
+            return 3
 
     rows = read_csv(csv_path)
     setup = []
