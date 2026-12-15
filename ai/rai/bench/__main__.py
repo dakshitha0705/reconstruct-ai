@@ -76,7 +76,14 @@ def main(argv: list[str] | None = None) -> int:
                    help="COLMAP: dense depth on at most this many evenly spaced registered "
                         "frames (SfM still uses all frames); 0 = all")
     r.add_argument("--title", help="report title")
+    fr = sub.add_parser("frames", help="T004: keyframe selection on degraded gso-video sequences")
+    fr.add_argument("--objects", default="all")
+    fr.add_argument("--colmap", action="store_true",
+                    help="also reconstruct selected vs. evenly sampled frames with COLMAP")
+    fr.add_argument("--out", type=Path, required=True, help="results CSV")
     args = p.parse_args(argv)
+    if args.cmd == "frames":
+        return frames_main(args)
 
     try:
         cfg = load_config()
@@ -135,6 +142,28 @@ def main(argv: list[str] | None = None) -> int:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(md, encoding="utf-8")
     print(md)
+    return 0
+
+
+def frames_main(args: argparse.Namespace) -> int:
+    from rai.bench.frames import run
+
+    try:
+        cfg = load_config()
+    except ConfigError as exc:
+        print(f"config error: {exc}")
+        return 2
+    setup_logging(cfg, "rai-bench-frames")
+    colmap = None
+    if args.colmap:
+        colmap = get_reconstructor("colmap", max_dense_images=36)
+        ok, why = colmap.available()
+        if not ok:
+            print(f"colmap unavailable: {why}")
+            return 2
+    objects = None if args.objects == "all" else args.objects.split(",")
+    rows = run(cfg, colmap, objects, out_csv=args.out)
+    print(f"{len(rows)} rows -> {args.out}")
     return 0
 
 

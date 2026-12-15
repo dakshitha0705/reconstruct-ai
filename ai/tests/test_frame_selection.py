@@ -109,3 +109,20 @@ def test_settings_validation_and_empty_input():
         SelectionSettings(min_motion=0.1, target_motion=0.05)
     with pytest.raises(ValueError):
         select_frames([])
+
+
+def test_degraded_video_is_deterministic_and_labelled(converted_gso):
+    from rai.bench.frames import Degradation, degrade
+    from rai.data.record import Record
+
+    rp = sorted(converted_gso.processed_dir.glob("*/record.json"))[0]
+    rec = Record.load(rp)
+    d = Degradation(blur_frac=0.2, dark_frac=0.1, pause_frac=0.1, pause_len=(3, 4))
+    a, b = degrade(rec, rp.parent, d), degrade(rec, rp.parent, d)
+    assert a.source == b.source and a.kind == b.kind
+    n = len(rec.images)
+    assert a.kind.count("blur") == int(0.2 * n) and a.kind.count("dark") == int(0.1 * n)
+    assert a.kind.count("repeat") == 2 * int(0.1 * n)  # each pause adds 2 repeated frames
+    assert sorted(set(a.source)) == list(range(n)) and len(a.frames) == len(a.masks)
+    i = a.kind.index("dark")
+    assert a.frames[i].mean() < 0.1 * a.frames[a.kind.index("clean")].mean() + 1
