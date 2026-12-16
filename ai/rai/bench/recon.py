@@ -22,6 +22,7 @@ import numpy as np
 from rai.config import Config
 from rai.data.record import Record
 from rai.eval.metrics import (
+    GT_SAMPLES,
     cloud_metrics,
     icp_refine,
     mesh_distance_fn,
@@ -43,9 +44,9 @@ FIELDS = [
     "method", "object", "views", "status", "reason", "n_input", "n_registered",
     "registered_ratio", "frames_used", "n_points", "runtime_s", "peak_vram_mb", "sim3_scale",
     "cam_rmse_mm", "cam_rmse_rel", "bad_pose", "accuracy_mm", "completeness_mm", "chamfer_mm",
-    "f1mm", "f2mm", "f5mm",
+    "chamfer_rel", "f1mm", "f2mm", "f5mm",
     "icp_accuracy_mm", "icp_completeness_mm", "icp_chamfer_mm", "icp_f1mm", "icp_f2mm",
-    "icp_f5mm",
+    "icp_f5mm", "dtu_accuracy_mm", "dtu_completeness_mm", "dtu_overall_mm", "dtu_n_pred",
 ]
 
 
@@ -70,6 +71,59 @@ def run_folder(cfg: Config, dataset: str, method: str, obj: str, views: int) -> 
 class GtCache:
     samples: np.ndarray
     dist: Callable[[np.ndarray], np.ndarray]
+    # extra dataset-specific metrics on the full aligned prediction (world frame) -> CSV fields
+    extra: Callable[[np.ndarray], dict[str, object]] | None = None
+    icp_max_dist: float = ICP_MAX_DIST_M
+
+    @property
+    def diag(self) -> float:
+        """GT bounding-box diagonal (scale for the unit-free ``chamfer_rel``)."""
+        return float(np.linalg.norm(self.samples.max(0) - self.samples.min(0)))
+
+
+def mesh_gt(path: Path, scale_known: bool = True) -> GtCache:
+    mesh = load_glb(path)
+    gt = GtCache(samples=sample_surface(mesh), dist=mesh_distance_fn(mesh))
+    if not scale_known:  # ICP window relative to the object instead of 10 mm
+        gt.icp_max_dist = 0.02 * gt.diag
+    return gt
+
+
+def dtu_gt(cfg: Config, obj_dir: Path) -> GtCache:
+    """DTU: structured-light reference points + the official evaluation (``rai.eval.dtu``)."""
+    from scipy.spatial import cKDTree
+
+    from rai.data.adapters.dtu import DtuEval, read_ply_points
+    from rai.eval import dtu
+
+    spec = json.loads((obj_dir / "eval" / "gt.json").read_text(encoding="utf-8"))
+    ev = DtuEval.load(obj_dir / "eval" / "dtu.npz")
+    gt_mm = read_ply_points(cfg.data_root / spec["points"])
+    T = ev.T_world_native
+    gt_w = gt_mm @ T[:3, :3].T + T[:3, 3]
+    tree_w, tree_mm = cKDTree(gt_w), cKDTree(gt_mm)
+    T_inv = np.linalg.inv(T)
+
+    def extra(pred_w: np.ndarray) -> dict[str, object]:
+        s = dtu.score(pred_w @ T_inv[:3, :3].T + T_inv[:3, 3], gt_mm, ev.obs_mask, ev.bb, ev.res,
+                      ev.plane, gt_tree=tree_mm)
+        return {"dtu_accuracy_mm": s.accuracy_mm, "dtu_completeness_mm": s.completeness_mm,
+                "dtu_overall_mm": s.overall_mm, "dtu_n_pred": s.n_pred}
+
+    return GtCache(samples=subsample(gt_w, GT_SAMPLES), dist=lambda p: tree_w.query(p)[0],
+                   extra=extra)
+
+
+def load_gt(cfg: Config, obj_dir: Path, rec: Record) -> GtCache:
+    if rec.gt_mesh:
+        return mesh_gt(obj_dir / rec.gt_mesh, rec.scale_known)
+    spec_path = obj_dir / "eval" / "gt.json"
+    if spec_path.is_file():
+        kind = json.loads(spec_path.read_text(encoding="utf-8")).get("kind")
+        if kind == "dtu_points":
+            return dtu_gt(cfg, obj_dir)
+        raise ValueError(f"{obj_dir.name}: unknown ground-truth kind {kind!r}")
+    raise ValueError(f"{obj_dir.name}: record has no ground truth")
 
 
 def rig_scale(rec: Record) -> float:
@@ -99,12 +153,16 @@ def evaluate(out: ReconOutput, rec: Record, views: list[int], gt: GtCache) -> di
     row["cam_rmse_mm"] = rmse * 1000
     row["cam_rmse_rel"] = rmse / rig_scale(rec)
     row["bad_pose"] = int(row["cam_rmse_rel"] > BAD_POSE_REL)  # type: ignore[operator]
-    pred = sim.apply(subsample(read_points(Path(out.points_path))))  # type: ignore[arg-type]
+    full = read_points(Path(out.points_path))  # type: ignore[arg-type]
+    pred = sim.apply(subsample(full))
     m = cloud_metrics(pred, gt.samples, gt.dist)
     row.update(accuracy_mm=m.accuracy * 1000, completeness_mm=m.completeness * 1000,
-               chamfer_mm=m.chamfer_l1 * 1000, f1mm=m.fscore[0.001], f2mm=m.fscore[0.002],
-               f5mm=m.fscore[0.005])
-    T = icp_refine(pred, gt.samples, max_dist=ICP_MAX_DIST_M)
+               chamfer_mm=m.chamfer_l1 * 1000, chamfer_rel=m.chamfer_l1 / gt.diag,
+               f1mm=m.fscore[0.001], f2mm=m.fscore[0.002], f5mm=m.fscore[0.005])
+    if gt.extra is not None:
+        row.update(gt.extra(sim.apply(full)))
+    del full
+    T = icp_refine(pred, gt.samples, max_dist=gt.icp_max_dist)
     mi = cloud_metrics(pred @ T[:3, :3].T + T[:3, 3], gt.samples, gt.dist)
     row.update(icp_accuracy_mm=mi.accuracy * 1000, icp_completeness_mm=mi.completeness * 1000,
                icp_chamfer_mm=mi.chamfer_l1 * 1000, icp_f1mm=mi.fscore[0.001],
@@ -136,8 +194,7 @@ def run_benchmark(
     for rp in rec_paths:
         rec = Record.load(rp)
         obj_dir = rp.parent
-        gt_mesh = load_glb(obj_dir / rec.gt_mesh)  # type: ignore[operator]
-        gt = GtCache(samples=sample_surface(gt_mesh), dist=mesh_distance_fn(gt_mesh))
+        gt = load_gt(cfg, obj_dir, rec)
         for k in view_counts:
             views = view_subset(len(rec.images), k)
             for name, method in methods.items():
@@ -254,6 +311,14 @@ def git_commit(repo: Path) -> str:
         return "unknown"
 
 
+def _units_note(meta: dict[str, object]) -> str:
+    if meta.get("units") == "normalized":
+        return ("Distances are in 10^-3 of the dataset's own unit (metric scale unknown; objects "
+                "are about 1 unit across), and so are the F-score thresholds; the % GT diagonal "
+                "column is unit-free.")
+    return "Distances in mm."
+
+
 def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str:
     """Report text. All numbers derive from ``rows``; ``meta`` holds env/command/notes."""
     L: list[str] = [f"# {meta['title']}", ""]
@@ -269,12 +334,12 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str
           "means/medians over *good* runs only: a run that finished but whose camera-centre "
           f"RMSE exceeds {BAD_POSE_REL:.2f} x the rig scale (mean GT camera distance from the "
           "cameras' centroid) is a *bad-pose* run and is listed separately below. Failures are "
-          "listed below too. Distances in mm.", "",
+          "listed below too. " + _units_note(meta), "",
           "| method | views | good / bad pose / failed | reg. ratio | chamfer mean | "
-          "chamfer median | "
+          "chamfer median | chamfer median (% GT diag.) | "
           "acc. median | compl. median | F@1mm | F@2mm | F@5mm | cam RMSE median | "
           "runtime mean (s) | peak VRAM max (MB) |",
-          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for m in methods:
         for v in views:
             rs = [r for r in rows if r["method"] == m and int(r["views"]) == v]
@@ -291,6 +356,7 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str
                 f"{_stat(col('registered_ratio', rs), statistics.mean)} | "
                 f"{_stat(col('chamfer_mm'), statistics.mean)} | "
                 f"{_stat(col('chamfer_mm'), statistics.median)} | "
+                f"{_stat([100 * x for x in col('chamfer_rel')], statistics.median)} | "
                 f"{_stat(col('accuracy_mm'), statistics.median)} | "
                 f"{_stat(col('completeness_mm'), statistics.median)} | "
                 f"{_stat(col('f1mm'), statistics.mean, '{:.3f}')} | "
@@ -299,8 +365,32 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str
                 f"{_stat(col('cam_rmse_mm'), statistics.median)} | "
                 f"{_stat(col('runtime_s', rs), statistics.mean, '{:.1f}')} | "
                 f"{_stat(col('peak_vram_mb', rs), max, '{:.0f}')} |")
+    if any(_f(r, "dtu_overall_mm") is not None for r in rows):
+        L += ["", "## DTU official metric (good runs)", "",
+              "Official DTU MVS 2014 protocol (`rai.eval.dtu`): prediction reduced to 0.2 mm "
+              "spacing, accuracy on points inside the observation mask, completeness on reference "
+              "points above the table plane, distances >= 20 mm excluded; overall = mean of both. "
+              "mm. Prediction aligned by Sim(3) on camera centres (no ICP).", "",
+              "| method | views | good runs | accuracy mean | completeness mean | overall mean | "
+              "overall median |", "|---|---|---|---|---|---|---|"]
+        for m in methods:
+            for v in views:
+                ok = [r for r in rows if r["method"] == m and int(r["views"]) == v
+                      and is_good(r) and _f(r, "dtu_overall_mm") is not None]
+                if not ok:
+                    continue
+
+                def dcol(key: str, ok: list[dict[str, str]] = ok) -> list[float]:
+                    return [x for x in (_f(r, key) for r in ok) if x is not None]
+
+                L.append(f"| {m} | {v} | {len(ok)} | "
+                         f"{_stat(dcol('dtu_accuracy_mm'), statistics.mean)} | "
+                         f"{_stat(dcol('dtu_completeness_mm'), statistics.mean)} | "
+                         f"{_stat(dcol('dtu_overall_mm'), statistics.mean)} | "
+                         f"{_stat(dcol('dtu_overall_mm'), statistics.median)} |")
     L += ["", "## Secondary: after ICP refinement (labelled; not the primary metric)", "",
-          f"Point-to-point ICP with scaling, max correspondence {ICP_MAX_DIST_M * 1000:.0f} mm, "
+          f"Point-to-point ICP with scaling, max correspondence {ICP_MAX_DIST_M * 1000:.0f} mm "
+          "(scale-unknown datasets: 2% of the GT diagonal), "
           "starting from the Sim(3) alignment. Good runs only.", "",
           "| method | views | chamfer median | F@1mm | F@2mm | F@5mm |",
           "|---|---|---|---|---|---|"]

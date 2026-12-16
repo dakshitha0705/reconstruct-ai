@@ -94,7 +94,7 @@ def validate_object(obj_dir: Path, dataset: str) -> list[Problem]:
             else:
                 lo, hi = mesh.bounds
                 extent = float((hi - lo).max())
-                if not MIN_EXTENT_M <= extent <= MAX_EXTENT_M:
+                if rec.scale_known and not MIN_EXTENT_M <= extent <= MAX_EXTENT_M:
                     err(f"gt_mesh largest extent {extent:.4g} {rec.units} is implausible "
                         "(wrong units?)")
                 center = (lo + hi) / 2
