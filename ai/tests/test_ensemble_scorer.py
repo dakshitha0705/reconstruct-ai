@@ -74,3 +74,21 @@ def test_only_failures_ask_for_more():
 def test_preference_order_is_configurable():
     runs = [run("colmap", RING), run("vggt", similar(RING))]
     assert choose(runs, ScorerSettings(preference=("vggt", "colmap"))).method == "vggt"
+
+
+def test_registration_is_judged_against_the_frames_a_method_used(tmp_path):
+    from rai.bench.ensemble import load_runs
+    from rai.bench.recon import run_folder
+    from rai.config import Config
+    from rai.recon.base import ReconOutput
+
+    cfg = Config(data_root=tmp_path, budget_gb=1.0)
+    centers = {i: RING[i].tolist() for i in range(12)}
+    out = ReconOutput(method="vggt", status="ok", n_input=216, n_registered=12,
+                      camera_centers=centers, notes={"frames_used": 12})
+    path = run_folder(cfg, "ds", "vggt", "obj", 216) / "result.json"
+    path.parent.mkdir(parents=True)
+    out.save(path)
+    (r,) = load_runs(cfg, "ds", "obj", 216, ["vggt"])
+    assert r.registered_ratio == 1.0
+    assert not judge([r])["vggt"].suspect
