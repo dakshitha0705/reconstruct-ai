@@ -85,7 +85,14 @@ def main(argv: list[str] | None = None) -> int:
     ms.add_argument("--objects", default="all")
     ms.add_argument("--methods", default="colmap,vggt")
     ms.add_argument("--out", type=Path, required=True, help="results CSV")
+    en = sub.add_parser("ensemble", help="T006: GT-free scorer vs. ground truth")
+    en.add_argument("--case", action="append", required=True, metavar="DATASET=CSV",
+                    help="benchmark results to evaluate, e.g. gso=D:/.../results.csv")
+    en.add_argument("--agree-rel", type=float, default=0.10)
+    en.add_argument("--report", type=Path)
     args = p.parse_args(argv)
+    if args.cmd == "ensemble":
+        return ensemble_main(args, argv)
     if args.cmd == "frames":
         return frames_main(args)
     if args.cmd == "mat":
@@ -146,6 +153,36 @@ def main(argv: list[str] | None = None) -> int:
     (csv_path.parent / "summary.md").write_text(md, encoding="utf-8")
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(md, encoding="utf-8")
+    print(md)
+    return 0
+
+
+def ensemble_main(args: argparse.Namespace, argv: list[str] | None) -> int:
+    from rai.bench.ensemble import evaluate, summary_lines
+    from rai.ensemble.scorer import ScorerSettings
+
+    try:
+        cfg = load_config()
+    except ConfigError as exc:
+        print(f"config error: {exc}")
+        return 2
+    settings = ScorerSettings(agree_rel=args.agree_rel)
+    L = ["# Ensemble scorer (T006): GT-free choice vs. ground truth", "",
+         f"- **Date:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')}",
+         "- **Command:** `python -m rai.bench " + " ".join(
+             shlex.quote(a) for a in (argv or sys.argv[1:])) + "`",
+         f"- **Commit:** `{git_commit(REPO)}`", f"- **Settings:** `{settings}`", ""]
+    for case in args.case:
+        ds, csv_path = case.split("=", 1)
+        res = evaluate(cfg, ds, Path(csv_path), settings)
+        L += summary_lines(f"{ds} (`{csv_path}`)", res) + [""]
+        L += ["<details><summary>Decisions</summary>", ""]
+        L += [f"- {o} / {v} views -> {m or 'none'} [{out[0]}]: {why}"
+              for o, v, m, why, out in res["decisions"]]  # type: ignore[union-attr]
+        L += ["", "</details>", ""]
+    md = "\n".join(L)
+    if args.report:
         args.report.write_text(md, encoding="utf-8")
     print(md)
     return 0
