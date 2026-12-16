@@ -16,8 +16,11 @@ def similar(centers, s=2.5, seed=0, noise=0.0):
 
 
 def scrambled(centers):
+    """Wrong poses: centres assigned to the wrong images in an irregular order (a regular shift
+    of this ring would only rotate/reflect it, which is still a similarity)."""
     keys = sorted(centers)
-    return {k: centers[keys[(j + 3) % len(keys)]] * [1, -1, 1] for j, k in enumerate(keys)}
+    perm = np.random.default_rng(1).permutation(len(keys))
+    return {k: centers[keys[perm[j]]] for j, k in enumerate(keys)}
 
 
 def run(m, centers, status="ok", n_input=12, **notes):
