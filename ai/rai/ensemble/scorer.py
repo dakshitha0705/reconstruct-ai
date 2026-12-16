@@ -115,9 +115,14 @@ def judge(runs: list[Run], s: ScorerSettings | None = None) -> dict[str, Verdict
         if reasons:
             out[r.method] = Verdict(r.method, True, reasons, agr)
         else:
-            out[r.method] = Verdict(r.method, False, [
-                f"confirmed by {', '.join(agreeing)}" if agreeing else
-                "no independent method to compare with"], agr)
+            if agreeing:
+                why = f"confirmed by {', '.join(agreeing)}"
+            elif indep:  # every disagreeing independent run is unreliable on its own evidence
+                why = ("not confirmed; disagreeing " + ", ".join(sorted(indep))
+                       + " are suspect themselves")
+            else:
+                why = "no independent method to compare with"
+            out[r.method] = Verdict(r.method, False, [why], agr)
     return out
 
 
