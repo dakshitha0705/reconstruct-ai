@@ -116,3 +116,20 @@ def test_triangulation_drops_an_inconsistent_view():
     assert dropped == 1 and np.linalg.norm(Y - X) < 1e-6
     Y2, dropped2 = triangulate_robust(obs[:1] + obs[2:3])  # 2 views that disagree
     assert Y2 is None and dropped2 == 1
+
+
+def test_collinear_mat_corners_are_a_mat_failure_not_a_crash():
+    """Only one row of corners usable (e.g. the object hides the rest): no unique similarity."""
+    from rai.calibration.mat import Detection
+
+    cams = _cameras(6)
+    corners = BOARD.corners_world()
+    row = np.flatnonzero(np.isclose(corners[:, 1], corners[0, 1]))  # one board row
+    dets = []
+    for c in cams:
+        T_cw = np.linalg.inv(c.T_world_cam)
+        x = (c.K @ (corners[row] @ T_cw[:3, :3].T + T_cw[:3, 3]).T).T
+        dets.append(Detection(ids=row, points=x[:, :2] / x[:, 2:], n_markers=4))
+    with pytest.raises(MatNotFoundError, match="degenerate"):
+        align_to_mat(BOARD, dets, [c.K for c in cams], [c.T_world_cam for c in cams],
+                     min_corners=4)

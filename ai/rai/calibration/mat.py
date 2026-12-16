@@ -140,14 +140,20 @@ def align_to_mat(board: BoardConfig, detections: Sequence[Detection | None],
                                f"(need {min_corners})")
     ids = sorted(pts)
     corners = board.corners_world()
-    sim = umeyama(np.array([pts[c] for c in ids]), corners[ids])
+    try:
+        sim = umeyama(np.array([pts[c] for c in ids]), corners[ids])
+    except ValueError as exc:  # all usable corners on one board line
+        raise MatNotFoundError(f"mat corners are degenerate: {exc}") from exc
     res = np.linalg.norm(sim.apply(np.array([pts[c] for c in ids])) - corners[ids], axis=1) * 1e3
     cut = max(MIN_OUTLIER_MM, 3 * float(np.median(res)))
     rejected = [c for c, r in zip(ids, res, strict=True) if r > cut]
     if rejected and len(ids) - len(rejected) >= min_corners:
         ids = [c for c in ids if c not in rejected]
         recon = np.array([pts[c] for c in ids])
-        sim = umeyama(recon, corners[ids])
+        try:
+            sim = umeyama(recon, corners[ids])
+        except ValueError as exc:  # inliers on one board line: no unique similarity
+            raise MatNotFoundError(f"mat corners left after outlier rejection: {exc}") from exc
         res = np.linalg.norm(sim.apply(recon) - corners[ids], axis=1) * 1e3
     else:
         rejected = []
