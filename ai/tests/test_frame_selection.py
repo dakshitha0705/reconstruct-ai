@@ -126,3 +126,28 @@ def test_degraded_video_is_deterministic_and_labelled(converted_gso):
     assert sorted(set(a.source)) == list(range(n)) and len(a.frames) == len(a.masks)
     i = a.kind.index("dark")
     assert a.frames[i].mean() < 0.1 * a.frames[a.kind.index("clean")].mean() + 1
+
+
+def test_frames_report_counts_come_from_the_rows():
+    from rai.bench.frames import FIELDS, summary_markdown
+
+    def row(obj, method, status, bad, ch, reg):
+        r = dict.fromkeys(FIELDS, "")
+        r.update(object=obj, frames="100", selected="20", degraded_selected="0",
+                 repeat_selected="0", duplicate_sources="0", rings="3", max_az_gap_deg="30",
+                 flagged_blurry="5", blur_injected="5", flagged_bad_exposure="1",
+                 dark_injected="1", flagged_duplicate="4", repeat_injected="4", method=method,
+                 status=status, bad_pose=bad, chamfer_mm=ch, n_registered=reg, f5mm="0.5")
+        return r
+
+    rows = [row("a", "colmap/selected", "ok", "0", "2.0", "20"),
+            row("a", "colmap/uniform", "ok", "0", "3.0", "10"),
+            row("b", "colmap/selected", "ok", "1", "90", "20"),
+            row("b", "colmap/uniform", "failed", "", "", "2")]
+    md = summary_markdown(rows, {"title": "T", "date": "d", "command": "c", "commit": "x",
+                                 "csv": "x"})
+    assert "Objects: 2; frames in: 200; selected: 40" in md
+    assert "| selected | 1 / 1 / 0 | 20.0 | 2.00 mm |" in md
+    assert "| uniform | 1 / 0 / 1 | 6.0 | 3.00 mm |" in md
+    assert "Paired, on the 1 objects where both are good: colmap/selected has the lower " \
+           "Chamfer on 1" in md
