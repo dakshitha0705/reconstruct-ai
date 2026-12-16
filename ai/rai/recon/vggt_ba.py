@@ -25,7 +25,12 @@ import numpy as np
 
 from rai.eval.metrics import umeyama
 from rai.recon.base import ReconInput, ReconOutput, Reconstructor, Timer
-from rai.recon.colmap import ColmapError, ColmapReconstructor, quat_to_rot
+from rai.recon.colmap import (
+    ColmapError,
+    ColmapKilledError,
+    ColmapReconstructor,
+    quat_to_rot,
+)
 from rai.recon.vggt import (
     VggtPrediction,
     VggtReconstructor,
@@ -158,6 +163,8 @@ class VggtBaReconstructor(Reconstructor):
             except (ColmapError, subprocess.TimeoutExpired, OSError, ValueError) as exc:
                 refined = None
                 out.reason = f"bundle adjustment: {exc}"
+                if isinstance(exc, ColmapKilledError):
+                    out.notes["transient"] = True
         out.runtime_s = round(vggt_s + timer.elapsed, 2)
         out.notes.update(vggt_runtime_s=vggt_s, ba_runtime_s=round(timer.elapsed, 2))
         for sub in ("images", "masks"):
