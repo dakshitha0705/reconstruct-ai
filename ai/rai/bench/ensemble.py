@@ -28,7 +28,10 @@ def load_runs(cfg: Config, dataset: str, obj: str, views: int, methods: list[str
         if not path.is_file():
             continue
         o = ReconOutput.load(path)
-        runs.append(Run(m, o.status, o.n_input, o.n_registered,
+        # registered ratio against the frames the method actually used (VGGT is capped by VRAM)
+        used = o.notes.get("frames_used")
+        n_in = int(used) if isinstance(used, int | float) and used > 0 else o.n_input
+        runs.append(Run(m, o.status, n_in, o.n_registered,
                         {i: np.asarray(c, float) for i, c in o.camera_centers.items()}, o.notes))
     return runs
 
