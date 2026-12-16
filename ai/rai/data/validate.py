@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,7 +80,16 @@ def validate_object(obj_dir: Path, dataset: str) -> list[Problem]:
 
     center = None
     if rec.gt_mesh is None:
-        out.append(Problem(dataset, oid, "warning", "no gt_mesh"))
+        spec = obj_dir / "eval" / "gt.json"
+        if not spec.is_file():
+            out.append(Problem(dataset, oid, "warning", "no gt_mesh"))
+        else:  # point ground truth (e.g. DTU): the referenced file must exist
+            try:
+                ref = json.loads(spec.read_text(encoding="utf-8"))["points"]
+                if not (obj_dir.parents[2] / ref).is_file():  # RAI_DATA_ROOT/processed/<ds>/<obj>
+                    err(f"eval/gt.json points file missing: {ref}")
+            except (KeyError, ValueError, OSError) as exc:
+                err(f"eval/gt.json unreadable: {exc}")
     elif not (obj_dir / rec.gt_mesh).is_file():
         err(f"missing file {rec.gt_mesh}")
     else:
