@@ -10,12 +10,9 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
    Branches waiting, in merge order (each stacked on the previous):
    `t002-recon-benchmark` (contains T001 + your docs) → `t002b-video-rig` → `t004-frame-selection`
    → `t005-charuco-mat`.
-2. **OmniObject3D download (blocks T003).** The Google Drive mirror still answers "Quota exceeded"
-   for whole files (2026-12-16). The official route is OpenXLab: create an account at
-   https://sso.openxlab.org.cn/login and give Claude an AccessKey/SecretKey via environment variables
-   (e.g. `OPENXLAB_AK` / `OPENXLAB_SK`, not in git). Claude will download only a few small
-   categories (~5 GB, budget-checked). The README also prints a shared AK/SK; Claude did not use it
-   (third-party credential) — tell Claude if you want that instead.
+2. *(no action)* **OmniObject3D: blocked: no access.** OpenXLab does not work from India (your
+   message, 2026-12-16) and the Drive mirror is over quota. Dropped for now; T003 now uses DTU MVS
+   and Stanford-ORB instead (no accounts).
 3. **Free 600 MB on C: (optional).** The Hugging Face cache was copied to
    `D:\reconstruct-data\cache\huggingface` and `HF_HOME` now points there; the old copy at
    `C:\Users\Dakshitha\.cache\huggingface` is redundant. Claude's safety check would not let it delete
@@ -33,7 +30,9 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
 - In progress: GPU queue (video-rig benchmark → T004 COLMAP comparison → T005 mat experiment).
-- Blocked: T003 (OmniObject3D access). Next possible after the queue: T006 ensemble scorer.
+- In progress: T003 real-image benchmarks (DTU MVS 2014 + Stanford-ORB, branch
+  `t003-real-benchmarks`): adapters written, downloads running; benchmark runs wait for the GPU queue.
+- Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
 ## Done
 | Task | Summary | Evidence |

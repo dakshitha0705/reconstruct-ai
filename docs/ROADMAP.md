@@ -8,7 +8,8 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [x] T001 Repo skeleton + dataset layer (GSO)
 - [x] T002 T001 follow-ups + COLMAP/VGGT benchmark on GSO renders (branch pushed; PR pending `gh` login)
 - [ ] T002b Dense video-like render rig; COLMAP / VGGT / VGGT+BA; bad-pose flag (user-requested, before T003)
-- [ ] T003 OmniObject3D subset adapter (real multi-view + GT meshes) + rerun benchmark on real images **[user: OpenXLab account; Drive mirror over quota]**
+- [ ] T003 Real-image benchmarks without accounts: DTU MVS 2014 + Stanford-ORB adapters; rerun COLMAP / VGGT / VGGT+BA + T006 scorer on them (replaces OmniObject3D, user decision 2026-12-16)
+- [ ] T003x OmniObject3D subset adapter — **blocked: no access** (OpenXLab does not work from India; Drive mirror over quota). Dropped for now.
 - [ ] T004 Frame selection from video (blur, duplicates, overlap, elevation coverage) + tests on CO3D-style sequences
 - [ ] T005 ChArUco mat detection → metric scale + world frame; validated on synthetic renders with a mat
 - [ ] T006 Reconstruction ensemble scorer (choose best method per object; record why)
