@@ -81,13 +81,16 @@ def main(argv: list[str] | None = None) -> int:
     fr.add_argument("--colmap", action="store_true",
                     help="also reconstruct selected vs. evenly sampled frames with COLMAP")
     fr.add_argument("--out", type=Path, required=True, help="results CSV")
+    fr.add_argument("--report", type=Path, help="also write a markdown report")
+    fr.add_argument("--from-csv", action="store_true",
+                    help="only rebuild the report from the existing --out CSV")
     ms = sub.add_parser("mat", help="T005: metric scale from the ChArUco mat (GSO on the mat)")
     ms.add_argument("--objects", default="all")
     ms.add_argument("--methods", default="colmap,vggt")
     ms.add_argument("--out", type=Path, required=True, help="results CSV")
     args = p.parse_args(argv)
     if args.cmd == "frames":
-        return frames_main(args)
+        return frames_main(args, argv)
     if args.cmd == "mat":
         return mat_main(args)
 
@@ -176,7 +179,7 @@ def mat_main(args: argparse.Namespace) -> int:
     return 0
 
 
-def frames_main(args: argparse.Namespace) -> int:
+def frames_main(args: argparse.Namespace, argv: list[str] | None = None) -> int:
     from rai.bench.frames import run
 
     try:
@@ -192,9 +195,35 @@ def frames_main(args: argparse.Namespace) -> int:
         if not ok:
             print(f"colmap unavailable: {why}")
             return 2
-    objects = None if args.objects == "all" else args.objects.split(",")
-    rows = run(cfg, colmap, objects, out_csv=args.out)
-    print(f"{len(rows)} rows -> {args.out}")
+    if not args.from_csv:
+        objects = None if args.objects == "all" else args.objects.split(",")
+        rows = run(cfg, colmap, objects, out_csv=args.out)
+        print(f"{len(rows)} rows -> {args.out}")
+    if args.report:
+        from rai.bench.frames import Degradation, read_rows, summary_markdown
+
+        meta = {
+            "title": "Frame selection (T004): degraded video-like GSO sequences",
+            "date": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+            "command": "python -m rai.bench " + " ".join(
+                shlex.quote(a) for a in (argv or sys.argv[1:])),
+            "commit": git_commit(REPO), "csv": str(args.out),
+            "setup": [f"Degradation: `{Degradation()}` applied to the 216-frame gso-video "
+                      "renders (motion blur, dark frames, camera pauses = repeated frames)",
+                      "COLMAP 3.12.6, GT masks for features, dense depth on <= 36 keyframes"],
+            "limitations": [
+                "Synthetic degradations of synthetic renders; real phone video has rolling "
+                "shutter, autofocus hunting and compression that are not modelled.",
+                "The evenly spaced baseline gets exactly as many frames as the selector chose, "
+                "so the comparison isolates *which* frames, not how many.",
+                "One COLMAP run per configuration (no repeats); COLMAP is not deterministic "
+                "across runs on GPU.",
+            ],
+        }
+        md = summary_markdown(read_rows(args.out), meta)
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(md, encoding="utf-8")
+        print(md)
     return 0
 
 

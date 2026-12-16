@@ -178,3 +178,84 @@ def _write(path: Path, rows: list[dict[str, object]]) -> None:
         w.writeheader()
         for r in rows:
             w.writerow({k: r.get(k, "") for k in FIELDS})
+
+
+def read_rows(path: Path) -> list[dict[str, str]]:
+    with path.open(newline="", encoding="utf-8") as fh:
+        return list(csv.DictReader(fh))
+
+
+def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str:
+    """T004 report; every number is computed from ``rows`` (the frames CSV)."""
+    import statistics
+
+    def f(r: dict[str, str], k: str) -> float | None:
+        return float(r[k]) if r.get(k) not in (None, "") else None
+
+    per_obj = {r["object"]: r for r in rows}  # selection fields repeat per method row
+    sel = list(per_obj.values())
+    L = [f"# {meta['title']}", "", f"- **Date:** {meta['date']}",
+         f"- **Command:** `{meta['command']}`", f"- **Commit:** `{meta['commit']}`",
+         f"- **Results CSV:** `{meta['csv']}`", ""]
+    L += [f"- {x}" for x in meta.get("setup", [])] + [""]  # type: ignore[union-attr]
+    tot = {k: sum(int(r[k] or 0) for r in sel) for k in (
+        "frames", "selected", "degraded_selected", "repeat_selected", "duplicate_sources",
+        "flagged_blurry", "blur_injected", "flagged_bad_exposure", "dark_injected",
+        "flagged_duplicate", "repeat_injected")}
+    L += ["## Frame selection", "",
+          f"- Objects: {len(sel)}; frames in: {tot['frames']}; selected: {tot['selected']} "
+          f"(mean {tot['selected'] / max(1, len(sel)):.1f} per object).",
+          f"- Degraded frames (blur/dark) selected: {tot['degraded_selected']}; repeated frames "
+          f"selected: {tot['repeat_selected']}; same source frame selected twice: "
+          f"{tot['duplicate_sources']}.",
+          f"- Flagged blurry: {tot['flagged_blurry']} (blur injected: {tot['blur_injected']}); "
+          f"flagged bad exposure: {tot['flagged_bad_exposure']} (dark injected: "
+          f"{tot['dark_injected']}); flagged duplicate: {tot['flagged_duplicate']} (repeats "
+          f"injected: {tot['repeat_injected']}).",
+          f"- Elevation rings covered: min {min(int(r['rings']) for r in sel)}; max azimuth gap: "
+          f"median {statistics.median(float(r['max_az_gap_deg']) for r in sel):.0f} deg, "
+          f"max {max(float(r['max_az_gap_deg']) for r in sel):.0f} deg; objects with coverage "
+          f"problems: {sum(bool(r['coverage_problems']) for r in sel)}.", ""]
+    methods = sorted({r["method"] for r in rows if r["method"].startswith("colmap/")})
+    if methods:
+        L += ["## COLMAP on the selected frames vs. the same number of evenly spaced frames", "",
+              "Good = finished and camera-centre RMSE <= 0.25 x rig scale (Sim(3), as in T002).",
+              "", "| frames | good / bad pose / failed | registered mean | chamfer median (good) "
+              "| F@5mm mean (good) |", "|---|---|---|---|---|"]
+        for m in methods:
+            rs = [r for r in rows if r["method"] == m]
+            good = [r for r in rs if r["status"] == "ok" and r["bad_pose"] == "0"]
+            bad = [r for r in rs if r["status"] == "ok" and r["bad_pose"] == "1"]
+            ch = [f(r, "chamfer_mm") for r in good]
+            f5 = [f(r, "f5mm") for r in good]
+            L.append(f"| {m.split('/')[1]} | {len(good)} / {len(bad)} / "
+                     f"{len(rs) - len(good) - len(bad)} | "
+                     f"{statistics.mean(int(r['n_registered'] or 0) for r in rs):.1f} | "
+                     + (f"{statistics.median(ch):.2f} mm" if ch else "-") + " | "
+                     + (f"{statistics.mean(f5):.3f}" if f5 else "-") + " |")
+        if len(methods) == 2:
+            a, b = methods
+            both = [o for o in per_obj if all(
+                any(r["object"] == o and r["method"] == m and r["status"] == "ok"
+                    and r["bad_pose"] == "0" for r in rows) for m in methods)]
+
+            def ch_of(o: str, m: str) -> float:
+                return float(next(r["chamfer_mm"] for r in rows
+                                  if r["object"] == o and r["method"] == m))
+
+            wins = sum(ch_of(o, a) < ch_of(o, b) for o in both)
+            L += ["", f"Paired, on the {len(both)} objects where both are good: {a} has the "
+                  f"lower Chamfer on {wins}, {b} on {len(both) - wins}; median of per-object "
+                  f"differences ({a} - {b}): "
+                  + (f"{statistics.median(ch_of(o, a) - ch_of(o, b) for o in both):+.2f} mm."
+                     if both else "n/a.")]
+        L += ["", "### Per object", "", "| object | method | status | registered | bad pose | "
+              "chamfer (mm) | reason |", "|---|---|---|---|---|---|---|"]
+        for r in rows:
+            if r["method"] in methods:
+                ch = f(r, "chamfer_mm")
+                L.append(f"| {r['object']} | {r['method'].split('/')[1]} | {r['status']} | "
+                         f"{r['n_registered']} | {r['bad_pose']} | "
+                         f"{'' if ch is None else f'{ch:.2f}'} | {r['reason']} |")
+    L += ["", "## Limitations", ""] + [f"- {x}" for x in meta.get("limitations", [])]  # type: ignore[union-attr]
+    return "\n".join(L).rstrip() + "\n"
