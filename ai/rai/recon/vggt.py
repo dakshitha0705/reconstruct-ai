@@ -101,6 +101,16 @@ def iter_safetensors(path: Path):  # noqa: ANN201
                 else torch.empty(info["shape"], dtype=dtype)
 
 
+TRANSIENT_MARKERS = ("cuda", "out of memory", "memory exhausted", "paging file", "winerror 1455",
+                     "unable to allocate")
+
+
+def is_transient_error(message: str) -> bool:
+    """Errors caused by the machine's state (GPU context, RAM/page file), not by the method."""
+    m = message.lower()
+    return any(k in m for k in TRANSIENT_MARKERS)
+
+
 def camera_center(extrinsic: np.ndarray) -> np.ndarray:
     """Centre of a world-to-camera [R|t] (3x4)."""
     return -extrinsic[:3, :3].T @ extrinsic[:3, 3]
@@ -273,6 +283,8 @@ class VggtReconstructor(Reconstructor):
                     torch.cuda.max_memory_allocated() / 2**20, 1)
             except torch.cuda.OutOfMemoryError as exc:
                 error = f"CUDA out of memory: {str(exc)[:160]}"
+            except MemoryError as exc:
+                error = f"host memory exhausted: {str(exc)[:160]}"
             except (RuntimeError, ValueError, OSError) as exc:
                 error = str(exc)[:300]
             finally:
@@ -290,7 +302,7 @@ class VggtReconstructor(Reconstructor):
             out.reason = error
             # A CUDA error can leave this process's GPU context unusable; the benchmark runner
             # retries such runs in a fresh process instead of caching them as method failures.
-            out.notes["transient"] = "CUDA" in error
+            out.notes["transient"] = is_transient_error(error)
             return None
         return pred
 

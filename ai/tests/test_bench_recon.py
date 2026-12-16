@@ -240,12 +240,34 @@ def test_limit_dense_references_keeps_evenly_spaced_keyframes(tmp_path):
     names = [f"{i:03d}.png" for i in range(216)]
     (tmp_path / "patch-match.cfg").write_text("".join(f"{n}\n__auto__, 20\n" for n in names))
     (tmp_path / "fusion.cfg").write_text("".join(f"{n}\n" for n in names))
-    refs = limit_dense_references(tmp_path, 36)
+    # cameras on a circle in capture order: nearest keyframes are the ring neighbours
+    ang = np.linspace(0, 2 * np.pi, 216, endpoint=False)
+    centers = {n: np.array([np.cos(a), np.sin(a), 0.0]) for n, a in zip(names, ang, strict=True)}
+    with pytest.raises(ValueError, match="camera centres"):
+        limit_dense_references(tmp_path, 36)
+    refs = limit_dense_references(tmp_path, 36, centers=centers, n_sources=4)
     assert refs == names[::6]
     pm = (tmp_path / "patch-match.cfg").read_text().splitlines()
-    assert pm[0::2] == refs and set(pm[1::2]) == {"__auto__, 20"}
+    assert pm[0::2] == refs
+    for ref, src in zip(pm[0::2], pm[1::2], strict=True):
+        srcs = src.split(", ")
+        assert len(srcs) == 4 and ref not in srcs and set(srcs) <= set(refs)  # keyframes only
+    assert set(pm[1].split(", ")) == {names[6], names[12], names[204], names[210]}
     assert (tmp_path / "fusion.cfg").read_text().splitlines() == refs
     assert limit_dense_references(tmp_path, 100) == refs  # fewer than the cap: unchanged
+
+
+def test_externally_killed_colmap_is_transient(tmp_path, monkeypatch):
+    import subprocess
+
+    from rai.recon.colmap import ColmapKilledError, ColmapReconstructor
+
+    class P:
+        returncode = 0x40010004
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: P())
+    with pytest.raises(ColmapKilledError, match="terminated externally"):
+        ColmapReconstructor(binary=tmp_path / "colmap.exe")._run(tmp_path / "log.txt", "mapper")
 
 
 def test_transient_gpu_failures_are_not_cached(converted_gso, cfg):
