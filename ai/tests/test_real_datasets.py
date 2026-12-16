@@ -90,8 +90,9 @@ def test_dtu_record_cameras_reproject_like_the_projection_matrices(dtu_raw, cfg)
     ev = dtu_mod.DtuEval.load(cfg.processed_dir("dtu") / "scan1" / "eval" / "dtu.npz")
     Xn = sphere_points(50, seed=3)
     Xw = Xn @ ev.T_world_native[:3, :3].T + ev.T_world_native[:3, 3]
-    # metres and +Z = plane normal: the sphere sits on z=0 with radius 0.04 m
-    assert np.isclose(Xw[:, 2].min(), 0.0, atol=2e-3) and Xw[:, 2].max() < 0.081
+    # metres and +Z = plane normal: the sphere (r = 0.04 m) touches the table plane z = 0
+    c = ev.T_world_native[:3, :3] @ CENTER_MM + ev.T_world_native[:3, 3]
+    assert np.isclose(c[2], 0.04) and np.allclose(np.linalg.norm(Xw - c, axis=1), 0.04)
     for im, P in zip(rec.images, dtu_cameras(4), strict=True):
         uv_dtu = (np.hstack([Xn, np.ones((50, 1))]) @ P.T)
         uv_dtu = uv_dtu[:, :2] / uv_dtu[:, 2:]
@@ -168,7 +169,7 @@ def test_benchmark_scores_dtu_with_the_official_metric(dtu_raw, cfg):
     dtu_raw.convert()
     rec = Record.load(cfg.processed_dir("dtu") / "scan1" / "record.json")
     ev = dtu_mod.DtuEval.load(cfg.processed_dir("dtu") / "scan1" / "eval" / "dtu.npz")
-    pts_w = sphere_points(20000, seed=7) @ ev.T_world_native[:3, :3].T + ev.T_world_native[:3, 3]
+    pts_w = sphere_points() @ ev.T_world_native[:3, :3].T + ev.T_world_native[:3, 3]
     csv_path = run_benchmark(cfg, {"perfect": DtuPerfect(rec, pts_w)}, [4], dataset="dtu",
                              out_dir=cfg.data_root / "bench" / "dtu")
     (row,) = read_csv(csv_path)
@@ -296,7 +297,7 @@ def test_orb_streams_one_scene_per_object_and_converts(cfg, monkeypatch):
 def test_scale_unknown_report_says_so():
     rows = [{"method": "m", "object": "o", "views": "3", "status": "ok", "reason": "",
              "registered_ratio": "1", "chamfer_mm": "5", "chamfer_rel": "0.004",
-             "bad_pose": "0", "cam_rmse_rel": "0.01"}]
+             "bad_pose": "0", "cam_rmse_rel": "0.01", "cam_rmse_mm": "1"}]
     md = summary_markdown(rows, {"title": "T", "date": "d", "command": "c", "commit": "x",
                                  "csv": "x", "env": {}, "limitations": [],
                                  "units": "normalized"})
