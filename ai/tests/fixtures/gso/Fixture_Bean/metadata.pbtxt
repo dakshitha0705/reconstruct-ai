@@ -1,0 +1,8 @@
+name: "Fixture_Bean"
+legal {
+  copyright: "Synthetic test fixture"
+  license: "Test fixture licence"
+}
+categories {
+  first: "Fixture"
+}

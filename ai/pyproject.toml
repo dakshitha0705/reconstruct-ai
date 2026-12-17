@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rai"
+version = "0.1.0"
+description = "Reconstruct AI: datasets, reconstruction, completion, analysis, evaluation"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "trimesh>=4.0",
+    "open3d>=0.18",
+    "pillow>=10.0",
+    "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.5"]
+# GPU reconstruction (VGGT itself is installed separately, see ai/README.md)
+recon = ["torch>=2.3", "huggingface_hub>=0.20", "safetensors>=0.4", "einops>=0.7"]
+
+[tool.setuptools.packages.find]
+include = ["rai*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "network: needs internet access (deselected by default)",
+    "gpu: needs a CUDA GPU (deselected by default)",
+]
+addopts = "-m \"not network and not gpu\""
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N"]
+ignore = ["N806", "N803"]  # K, T, R are conventional matrix names

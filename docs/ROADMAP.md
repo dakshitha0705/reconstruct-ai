@@ -1,0 +1,50 @@
+# Roadmap
+
+Claude Code works through this top to bottom, writing a detailed task file for each before starting.
+It may split, reorder (respecting prerequisites) or add tasks, recording why in PROGRESS.md.
+**[user]** = needs something from the user; skip and continue if not yet provided.
+
+## v0.1 — Data + reconstruction benchmark
+- [x] T001 Repo skeleton + dataset layer (GSO)
+- [x] T002 T001 follow-ups + COLMAP/VGGT benchmark on GSO renders (branch pushed; PR pending `gh` login)
+- [ ] T003 OmniObject3D subset adapter (real multi-view + GT meshes) + rerun benchmark on real images
+- [ ] T004 Frame selection from video (blur, duplicates, overlap, elevation coverage) + tests on CO3D-style sequences
+- [ ] T005 ChArUco mat detection → metric scale + world frame; validated on synthetic renders with a mat
+- [ ] T006 Reconstruction ensemble scorer (choose best method per object; record why)
+
+## v0.2 — Damage + completion
+- [ ] T007 Synthetic damage generator (missing region, fracture, chip, scan gap) with separate labels
+- [ ] T008 Fantastic Breaks + ShapeNet subset adapters; cross-dataset dedup (shape embeddings) + splits
+- [ ] T009 Damage map: observed / unobserved / missing / fractured (visibility + fracture edges + symmetry)
+- [ ] T010 Completion router + symmetry strategy
+- [ ] T011 Learned completion baseline (PoinTr family) — licence check first
+- [ ] T012 Generative completion (TRELLIS.2 / Pixal3D / SAM 3D class) registered to scan, gap-fill only — licence + VRAM check
+- [ ] T013 Merge + meshing + watertight solid; per-vertex `source`; completion benchmark report
+
+## v0.3 — Backend
+- [ ] T014 FastAPI skeleton, config, health, Postgres job queue, GPU worker running the pipeline
+- [ ] T015 Supabase schema + RLS migrations, signed uploads **[user: Supabase project URL + keys]**
+- [ ] T016 Project/capture/job/result APIs + tests
+
+## v0.4 — App
+- [ ] T017 Expo app (iOS + web) shell, theme, navigation, auth **[user: Supabase]**
+- [ ] T018 3D viewer (web first, then iOS) with layers, highlight, touch + arrows
+- [ ] T019 Capture: video + webcam (web); auto-capture (iOS) **[user: iPhone model, Mac / Apple Developer, real-device test]**
+- [ ] T020 Quick Preview (single-image generative 3D, labelled)
+
+## v0.5 — Analysis
+- [ ] T021 Measurements (distance, thickness, volume) with scale awareness
+- [ ] T022 Heat FEA (steady + transient) validated against analytic cases; heatmap in GLB + viewer
+
+## v0.6 — Chat + history
+- [ ] T023 Project-aware chatbot (pluggable provider) **[user: provider choice / API key if not local]**
+- [ ] T024 History, versions, corrections as constraints, deletion
+
+## v0.7 — Hologram-ready
+- [ ] T025 MP4 turntable renderer (presets) + device adapter interface; Send to Hologram disabled
+
+## v0.8 — Medical pack
+- [ ] T026 DICOM import + SkullBreak adapter + implant completion benchmark (research-only labels)
+
+## Later
+Hand gestures, detail layer devices, transparent/reflective objects, other domain packs, LED fan hardware **[user]**.
