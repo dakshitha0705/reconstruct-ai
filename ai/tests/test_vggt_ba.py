@@ -106,6 +106,40 @@ def test_vggt_instances_share_one_loaded_model():
         VggtReconstructor._shared = old
 
 
+def test_colmap_full_pose_and_camera_parsing(tmp_path):
+    from rai.recon.colmap import parse_cameras_txt, parse_images_txt_poses
+
+    K = np.array([[700.0, 0, 384.0], [0, 690.0, 288.0], [0, 0, 1]])
+    images = [(i + 1, f"{i:03d}.png", _extr(i)) for i in range(3)]
+    write_colmap_model(tmp_path, 768, 576, K, images)
+    poses = parse_images_txt_poses((tmp_path / "images.txt").read_text())
+    for _, name, E in images:
+        cid, T = poses[name]
+        assert cid == 1
+        # camera-to-world is the inverse of COLMAP's world-to-camera
+        assert np.allclose(T[:3, :3], E[:, :3].T) and np.allclose(T[:3, 3], camera_center(E))
+    cams = parse_cameras_txt((tmp_path / "cameras.txt").read_text()
+                             + "2 SIMPLE_RADIAL 512 512 710.5 256 256 0.01\n")
+    assert np.allclose(cams[1][0], K)
+    K2, model, params = cams[2]
+    assert model == "SIMPLE_RADIAL" and K2[0, 0] == K2[1, 1] == 710.5 and params[-1] == 0.01
+    with pytest.raises(ValueError, match="unsupported"):
+        parse_cameras_txt("3 THIN_PRISM_FISHEYE 10 10 1 2 3 4\n")
+
+
+def test_old_results_without_cameras_still_load(tmp_path):
+    import json
+
+    from rai.recon.base import ReconOutput
+
+    (tmp_path / "result.json").write_text(json.dumps({
+        "method": "vggt", "status": "ok", "reason": "", "n_input": 1, "n_registered": 1,
+        "camera_centers": {"0": [0, 0, 0]}, "points_path": None, "n_points": 0,
+        "runtime_s": 1.0, "peak_vram_mb": None, "notes": {}}))
+    out = ReconOutput.load(tmp_path / "result.json")
+    assert out.cameras == {} and out.camera_centers == {0: [0, 0, 0]}
+
+
 def test_transient_error_classification():
     from rai.recon.vggt import is_transient_error
 

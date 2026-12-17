@@ -186,3 +186,20 @@ class MeshRenderer:
         dirs = d / dist[:, None]
         hit = self.cast(np.broadcast_to(cam.center, d.shape), dirs)
         return hit["t_hit"] >= dist * (1 - rel_eps) - 1e-9
+
+
+def render_scene(renderers: Sequence[MeshRenderer], cam: Camera) -> RenderResult:
+    """Render several meshes (each with its own texture) and keep the nearest hit per pixel."""
+    if not renderers:
+        raise ValueError("no meshes to render")
+    out = None
+    for r in renderers:
+        res = r.render(cam)
+        if out is None:
+            out = res
+            continue
+        nearer = res.mask & (~out.mask | (res.depth < out.depth))
+        out = RenderResult(rgb=np.where(nearer[..., None], res.rgb, out.rgb),
+                           mask=out.mask | res.mask,
+                           depth=np.where(nearer, res.depth, out.depth))
+    return out  # type: ignore[return-value]

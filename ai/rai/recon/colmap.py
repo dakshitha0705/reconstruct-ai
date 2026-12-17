@@ -60,6 +60,47 @@ def parse_images_txt(text: str) -> dict[str, np.ndarray]:
     return centers
 
 
+def parse_images_txt_poses(text: str) -> dict[str, tuple[int, np.ndarray]]:
+    """COLMAP images.txt -> {image name: (camera id, 4x4 camera-to-world, OpenCV axes)}."""
+    out: dict[str, tuple[int, np.ndarray]] = {}
+    for ln in text.splitlines():
+        parts = ln.split()
+        if ln.startswith("#") or len(parts) != 10:
+            continue
+        try:
+            q = np.array(list(map(float, parts[1:5])))
+            t = np.array(list(map(float, parts[5:8])))
+            cam_id = int(parts[8])
+            int(parts[0])
+        except ValueError:
+            continue
+        R = quat_to_rot(q)
+        T = np.eye(4)
+        T[:3, :3], T[:3, 3] = R.T, -R.T @ t
+        out[parts[9]] = (cam_id, T)
+    return out
+
+
+def parse_cameras_txt(text: str) -> dict[int, tuple[np.ndarray, str, list[float]]]:
+    """COLMAP cameras.txt -> {camera id: (K, model, all params)}. Distortion is not in K."""
+    cams = {}
+    for ln in text.splitlines():
+        parts = ln.split()
+        if ln.startswith("#") or len(parts) < 5:
+            continue
+        cid, model, params = int(parts[0]), parts[1], [float(v) for v in parts[4:]]
+        if model in ("SIMPLE_PINHOLE", "SIMPLE_RADIAL", "RADIAL", "SIMPLE_RADIAL_FISHEYE",
+                     "RADIAL_FISHEYE"):
+            f, cx, cy = params[:3]
+            fx = fy = f
+        elif model in ("PINHOLE", "OPENCV", "FULL_OPENCV", "OPENCV_FISHEYE"):
+            fx, fy, cx, cy = params[:4]
+        else:
+            raise ValueError(f"unsupported COLMAP camera model {model}")
+        cams[cid] = (np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.0]]), model, params)
+    return cams
+
+
 FAILURE_PATTERNS = (
     ("No good initial image pair found", "no good initial image pair (too few matches)"),
     ("failed to create sparse model", "no sparse model"),
@@ -235,6 +276,7 @@ class ColmapReconstructor(Reconstructor):
                 if not models:
                     raise ColmapError("mapper produced no model (SfM failed to register images)")
                 best = None
+                best_txt: Path | None = None
                 for m in models:
                     txt = work / "sparse_txt" / m.name
                     txt.mkdir(parents=True)
@@ -242,7 +284,7 @@ class ColmapReconstructor(Reconstructor):
                               "--output_path", str(txt), "--output_type", "TXT")
                     centers = parse_images_txt((txt / "images.txt").read_text(encoding="utf-8"))
                     if len(centers) > len(best_centers):
-                        best, best_centers = m, centers
+                        best, best_centers, best_txt = m, centers, txt
                 out.notes["n_models"] = len(models)
                 self._run(log_path, "image_undistorter", "--image_path", str(img_dir),
                           "--input_path", str(best), "--output_path", str(dense),
@@ -265,6 +307,12 @@ class ColmapReconstructor(Reconstructor):
 
         pts = read_points(fused) if fused.exists() else np.zeros((0, 3))
         out.camera_centers = {names.index(n): c.tolist() for n, c in best_centers.items()}
+        if best_txt is not None:
+            cams = parse_cameras_txt((best_txt / "cameras.txt").read_text(encoding="utf-8"))
+            poses = parse_images_txt_poses((best_txt / "images.txt").read_text(encoding="utf-8"))
+            out.cameras = {names.index(n): {"K": cams[cid][0].tolist(), "T_world_cam": T.tolist()}
+                           for n, (cid, T) in poses.items()}
+            out.notes["camera_models"] = sorted({m for _, m, _ in cams.values()})
         out.n_registered = len(out.camera_centers)
         if len(pts) == 0:
             out.reason = "dense fusion produced no points"
