@@ -135,6 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     pc = sub.add_parser("pipeline-check", help="T006b: pipeline model.glb vs. mat-video GT")
     pc.add_argument("--model", type=Path, required=True)
     pc.add_argument("--gt", type=Path, required=True)
+    dd = sub.add_parser("dtu-diag", help="T006a: decompose DTU official scores of finished runs")
+    dd.add_argument("--methods", default="vggt,vggt_ba,colmap")
+    dd.add_argument("--views", default="49")
+    dd.add_argument("--scans", default="all")
+    dd.add_argument("--out", type=Path, required=True, help="results CSV")
     args = p.parse_args(argv)
     if args.cmd == "mat-video":
         from rai.bench.mat_video import render_mat_video
@@ -148,6 +153,13 @@ def main(argv: list[str] | None = None) -> int:
         from rai.bench.mat_video import compare_to_gt
 
         print(_json.dumps(compare_to_gt(args.model, args.gt), indent=1))
+        return 0
+    if args.cmd == "dtu-diag":
+        from rai.bench.dtu_diag import run as dtu_diag_run
+
+        dtu_diag_run(load_config(), args.methods.split(","),
+                     [int(v) for v in args.views.split(",")], args.out,
+                     None if args.scans == "all" else args.scans.split(","))
         return 0
     if args.cmd == "ensemble":
         return ensemble_main(args, argv)
