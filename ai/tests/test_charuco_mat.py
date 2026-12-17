@@ -201,6 +201,15 @@ def test_mat_rerun_of_some_objects_keeps_the_other_rows():
         ("a", "vggt"), ("b", "colmap"), ("c", "colmap"), ("c", "vggt")]
 
 
+def test_mat_rerun_of_one_method_keeps_the_other_methods_rows():
+    from rai.bench.mat_scale import keep_rows
+
+    rows = [{"object": "a", "method": "colmap"}, {"object": "a", "method": "vggt"},
+            {"object": "b", "method": "vggt"}]
+    kept = keep_rows(rows, {"a"}, {"vggt"})
+    assert [(r["object"], r["method"]) for r in kept] == [("a", "colmap"), ("b", "vggt")]
+
+
 def test_mat_report_numbers_come_from_the_rows():
     from rai.bench.mat_scale import summary_markdown
 
