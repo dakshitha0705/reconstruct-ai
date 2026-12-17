@@ -5,23 +5,29 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 1. *(no action)* **OmniObject3D: blocked: no access.** OpenXLab does not work from India (your
    message, 2026-12-16) and the Drive mirror is over quota. Dropped for now; T003 now uses DTU MVS
    and Stanford-ORB instead (no accounts).
-2. **Free 600 MB on C: (optional).** The Hugging Face cache was copied to
-   `D:\reconstruct-data\cache\huggingface` and `HF_HOME` now points there; the old copy at
-   `C:\Users\Dakshitha\.cache\huggingface` is redundant. Claude's safety check would not let it delete
-   a folder in your home directory; delete it yourself if you like. (pip cache was moved fully.)
+2. **C: is full (865 MB free on 2026-12-18).** Tests that write to the system temp folder hit the
+   disk-budget guard, so tests now run with `--basetemp` on D:. Nothing Claude writes is on C:
+   except its scratchpad (~100 MB). The old Hugging Face cache `C:\Users\Dakshitha\.cache\huggingface`
+   (~600 MB, a redundant copy since `HF_HOME` points to D:) is still there; please delete it, and
+   free space on C: if you can (the page file needs room to grow).
 3. *(optional)* **NVIDIA driver update to R580+** would allow COLMAP 4.x (built with CUDA 13.2).
    Driver is still 560.94 (checked 2026-12-16), so COLMAP stays at 3.12.6.
 4. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
    Hugging Face (account). The benchmark uses the non-commercial VGGT-1B (allowed for development).
+5. *(optional, whenever you like)* **Try the pipeline on your own phone video:** print
+   `scripts/calibration/charuco_mat_A4.pdf` (or `_A3.pdf` for objects over ~25 cm) at 100 %, stand the
+   object on it, film 2 slow turns at two heights, then run
+   `cd ai && .venv\Scripts\python -m rai.pipeline run <video.mp4>`. Only rendered videos are tested so far.
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: T001–T006 merged on 2026-12-17 via PRs #1–#6 (squash; T001 was contained in #1, its branch deleted). `ruff` clean, 143 tests pass on `main`.
+- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11). `ruff` clean, 169 tests pass.
+- Driver still 560.94 on 2026-12-18 → COLMAP stays 3.12.6; no COLMAP 4.x DTU rerun.
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: is nearly full
   (page file grows to ~13 GB), so heavy jobs run one at a time and temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next by roadmap order: T007 (synthetic damage generator).
+- Next by roadmap order: T005b (small mat-scale sanity fix), then T008 (Fantastic Breaks + ShapeNet adapters, dedup, splits).
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
 ## Done
@@ -34,6 +40,10 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T005 | ChArUco A4 mat: detection, triangulation with the method's own cameras, Sim(3) to the mat frame = metric scale + Z-up world | [report](experiments/2026-12-17-mat-scale.md): scale from the mat alone, no GT alignment: abs. scale error median COLMAP 0.20 % (p90 0.62 %, max 1.65 %), VGGT 2.74 % (p90 8.32 %, max 11.7 %); object accuracy median 0.45 / 1.03 mm. Runs: COLMAP 15 ok / 5 failed, VGGT 14 / 6. Failures: 10 = mat hidden or reduced to a line by objects 274–318 mm long, 1 = fit rejected by the new RMS gate |
 | T006 | GT-free ensemble scorer: picks a run per object or asks for more captures | [GSO report](experiments/2026-12-17-ensemble-scorer-gso.md): video rig 32 good / 2 bad pose / 6 asked, Chamfer median 3.66 mm (always VGGT 38/2/0, 7.58 mm; always COLMAP 26/6/8, 3.41 mm); sparse rig 43/8/9 vs always VGGT 52/8/0 (worse). [Real-image report](experiments/2026-12-17-ensemble-scorer-real.md): DTU = oracle (0.94 mm official); Stanford-ORB 24 good / 1 bad / 3 asked vs always VGGT 28/0/0 (worse) |
 | T003 | Real-image benchmarks without accounts: DTU MVS 2014 (15 scans, official metric reimplemented) and Stanford-ORB (14 objects, scale unknown → % of GT diagonal); OmniObject3D blocked | [DTU report](experiments/2026-12-17-recon-dtu.md): official overall mean COLMAP 0.95 / 1.40 mm (49 / 12 views), VGGT+BA 1.65 / 2.08, VGGT 2.52 / 2.70; 1 failure in 90 runs. [Stanford-ORB report](experiments/2026-12-17-recon-stanford-orb.md): Chamfer median (% GT diag.) at 48 views COLMAP 1.47 (10 good / 0 / 4 failed), VGGT 3.99 (14/0/0), VGGT+BA 14.6 (7/2/5); at 12 views COLMAP fails 12/14. Data: DTU 3.2 GB raw + 1.8 GB processed, ORB 3.5 GB + 1.0 GB |
+| T006a | DTU gap: our metric vs. the official protocol, step by step | [report](experiments/2026-12-17-dtu-gap.md): no metric bug (GT scored as prediction: acc 0.00 mm, comp ≤ 0.05 mm). Overall mean with camera-centre alignment vs. ICP onto GT: COLMAP 0.95 → 0.74, VGGT 2.52 → 0.88, VGGT+BA 1.65 → 0.95 mm. Alignment explains ~77 % of VGGT's gap; the rest (0.88 vs. paper 0.38) cannot be attributed (paper protocol unspecified). Other benchmarks unchanged (they already use the same alignment) |
+| T005a | A3 ChArUco mat (9 × 12 × 30 mm, ids 100–153), auto-selected vs. A4 | [report](experiments/2026-12-18-mat-scale-a3.md): 19/20 ok for COLMAP and VGGT (A4: 15/20, 14/20); only the toaster (288 × 318 mm footprint) fails. Abs. scale error median COLMAP 0.07 %, VGGT 5.71 %. One COLMAP run accepted with +16.3 % scale (→ T005b) |
+| T006b | `python -m rai.pipeline run <video\|folder>`: frames → COLMAP / VGGT / VGGT+BA → scorer → mat scale → point-cloud GLB (`source = observed`) + report | [report](experiments/2026-12-18-pipeline-videos.md): rendered videos, GT only afterwards: Whey tub (A4) acc. median 0.32 mm, F@2 mm 0.76, extent within 5 mm; TZX shoe (A3) 0.51 mm, F@2 mm 0.67, but leftover background inflates the bounding box |
+| T007 | Synthetic damage generator: chip, rim break, missing region, fracture (manifold3d booleans) + scan gaps, labelled separately (original_state / surface / visibility) | [report](experiments/2026-12-18-damage-synth-gso.md): 100 GSO samples (5 per object), 0 failed, 126 MB, ~5 min. 18/20 meshes watertight after welding; 2 get open cuts (no fracture surface). 240° camera gap → 27–36 % unobserved area, never labelled as damage |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -80,6 +90,20 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   empty backgrounds, so they were not rerun.
 - T005: a mat fit with corner RMS > 1/4 square (6.25 mm) is rejected: one COLMAP run had a 39 mm
   fit and a 38 % scale error. The threshold comes from the square size, not from tuning on GT.
+- T006a: camera-centre Sim(3) stays the primary alignment (no GT geometry used); ICP onto GT is
+  reported only as a diagnostic.
+- T005a: A3 markers use ids 100–153 of DICT_5X5_250, so neither mat's detector reads the other;
+  the pipeline picks the mat with the most detected corners.
+- T006b: the pipeline output is a point cloud (glTF POINTS + `_SOURCE` uint8 attribute) — a
+  fitted surface would be predicted geometry. No model is written when the scorer trusts no method.
+- T006b: VGGT uses 28 frames (as the benchmarks), retrying with 25 % fewer on OOM; finished,
+  successful method runs are reused on a rerun.
+- T007: the scan-gap default is 240°: a 90° gap barely changes the unobserved area (cameras see
+  around it). Gap is alternated per object (not tied to the damage kind). Booleans via manifold3d
+  (Apache-2.0). Inside tests use open3d occupancy (trimesh needs rtree, not installed).
+- Repo: `.gitattributes` marks PDF/PNG/GLB/... binary (autocrlf had altered checked-out PDFs).
+- Disk: COLMAP intermediates of finished runs deleted (−3.3 GB); CSVs, reports, result.json and
+  point clouds kept.
 - T006: scorer thresholds were not tuned on ground truth; where it does worse than a fixed method
   (GSO sparse rig, Stanford-ORB) the reports say so.
 
@@ -91,8 +115,16 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   scorer sees COLMAP and VGGT "disagree" at its 10 % threshold and asks for more captures or picks
   an unconfirmed run (teapot 12 views: bad pose returned). Follow-up for T006: a pose check that
   does not depend on VGGT's accuracy (e.g. reprojection error of each method's own tracks).
-- VGGT's DTU official error (2.5 mm) is far above its paper's (0.38 mm). Protocols differ
-  (camera-centre Sim(3) alignment here, ≤ 28 frames on 8 GB); not investigated further.
+- VGGT's DTU official error: 2.52 mm with our camera-centre alignment, 0.88 mm with ICP onto GT,
+  paper 0.38 mm. The remaining gap cannot be attributed (T006a).
+- The mat fit can accept a wrong reconstruction: COLMAP on one A3 object gave +16.3 % scale with a
+  fit RMS of 0.06 mm, after rejecting 83 corner observations (others: 0–1). Fix planned as T005b.
+- Pipeline models can keep floating background points above the mat (TZX: box 301 × 392 mm for a
+  107 × 293 mm shoe). Needs an outlier filter or segmentation.
+- VGGT can hit CUDA out-of-memory when the GPU or host is busy; it retries with 25 % fewer frames.
+- 2 of 20 GSO meshes are not watertight even after welding; T007 gives them open cuts without a
+  fracture surface.
+- C: is nearly full; run pytest with `--basetemp` on D:.
 - The A4 mat (175 × 250 mm board) fails when the object hides it: all 10 mat failures are objects
   274–318 mm long whose renders show no mat or only one line of corners. Footprint alone does not
   predict it (PEPSI, 403 mm long, succeeds), so there is no simple size rule yet. Larger objects
