@@ -6,7 +6,7 @@ import argparse
 import json
 import logging
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from rai.config import ConfigError, load_config, setup_logging
 from rai.data import budget
@@ -53,8 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--dry-run", action="store_true", help="only print the size estimate")
     c = sub.add_parser("convert", help="convert downloaded objects into unified records")
     c.add_argument("dataset")
-    c.add_argument("--views", type=int, default=36)
-    c.add_argument("--size", type=int, default=512, help="image width/height in pixels")
+    c.add_argument("--rig", choices=["orbit", "video"], default="orbit",
+                   help="orbit: sparse rings (dataset 'gso'); video: dense 5-degree steps, "
+                        "3 heights, 216 frames 768x576 (dataset 'gso-video')")
+    c.add_argument("--views", type=int, help="override the rig's number of views")
+    c.add_argument("--size", type=int, help="override the rig's image width in pixels")
     c.add_argument("--overwrite", action="store_true")
     cr = sub.add_parser("credits", help="print dataset credits (attribution) grouped by dataset")
     cr.add_argument("dataset", nargs="?")
@@ -70,7 +73,10 @@ def _adapter(args: argparse.Namespace, cfg):  # noqa: ANN001, ANN202
 
         kwargs["seed"] = getattr(args, "seed", 0)
         if args.cmd == "convert":
-            kwargs["render"] = RenderSettings(views=args.views, image_size=args.size)
+            base = RenderSettings.video() if args.rig == "video" else RenderSettings()
+            over = {k: v for k, v in (("views", args.views), ("image_size", args.size))
+                    if v is not None}
+            kwargs["render"] = replace(base, **over)
     return get_adapter(args.dataset, cfg, **kwargs)
 
 

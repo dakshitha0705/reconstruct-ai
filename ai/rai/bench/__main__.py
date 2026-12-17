@@ -1,4 +1,4 @@
-"""``python -m rai.bench recon --methods colmap,vggt --views 36,12,8 --objects all``"""
+"""``python -m rai.bench recon --dataset gso --methods colmap,vggt,vggt_ba --views 36,12,8``"""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from rai.bench.recon import (
+    TransientRunError,
     environment,
     git_commit,
     read_csv,
@@ -35,10 +36,27 @@ LIMITATIONS = [
     "Accuracy uses exact point-to-mesh distance; completeness uses 100k GT surface samples "
     "(seed 0). Prediction clouds are randomly subsampled to at most 300k points (seed 0).",
     "20 objects is a small sample; means are sensitive to single failures (see medians).",
-    "Render rig: 3 elevation rings x 12 azimuths, so 36 views are 30 degrees apart in azimuth "
-    "(12 views: 90, 8 views: 45-90). Sparse, wide-baseline input is hard for SIFT-based SfM; "
-    "phone video has much smaller steps between frames.",
+    "Bad-pose flag: computed against ground-truth cameras (benchmark only). A GT-free pose "
+    "check for the product belongs to the ensemble scorer (T006).",
+    "VGGT and VGGT+BA run on the same fixed number of evenly spaced frames (--vggt-frames), "
+    "additionally capped by free VRAM at run time (recorded per run as frames_used). With more "
+    "input views than that, VGGT sees fewer frames than COLMAP.",
+    "COLMAP: SfM registers all input frames; dense patch-match depth is computed on at most "
+    "--colmap-dense-refs evenly spaced registered frames, each matched against any registered "
+    "frame (keyframe MVS, as for video). With <= that many views every frame is a reference, "
+    "as in T002.",
+    "VGGT+BA: SIFT tracks are triangulated and bundle-adjusted only on VGGT's frames; points "
+    "are VGGT depth re-posed with the refined cameras (not COLMAP dense stereo).",
 ]
+
+RIG_NOTES = {
+    "gso": "Render rig (sparse orbit): 3 elevation rings (0/30/60 deg) x 12 azimuths, 512x512, "
+           "FOV 40 deg; 36 views are 30 degrees apart in azimuth (12 views: 90, 8 views: 45-90).",
+    "gso-video": "Render rig (video-like): 3 height rings (10/30/50 deg) x 72 azimuths = 216 "
+                 "frames, 5 degrees apart within a ring, 768x576 (4:3), horizontal FOV 50 deg. "
+                 "Subsets are evenly spaced over the capture order (72 views: 15 deg steps, "
+                 "36 views: 30 deg steps).",
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -52,6 +70,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--rerun", action="store_true", help="ignore cached run results")
     r.add_argument("--report", type=Path, help="also write the summary to this markdown file")
     r.add_argument("--from-csv", type=Path, help="only rebuild the report from an existing CSV")
+    r.add_argument("--vggt-frames", type=int, default=28,
+                   help="fixed frame count for vggt/vggt_ba (still capped by free VRAM)")
+    r.add_argument("--colmap-dense-refs", type=int, default=36,
+                   help="COLMAP: dense depth on at most this many evenly spaced registered "
+                        "frames (SfM still uses all frames); 0 = all")
+    r.add_argument("--title", help="report title")
     args = p.parse_args(argv)
 
     try:
@@ -66,8 +90,13 @@ def main(argv: list[str] | None = None) -> int:
         csv_path = args.from_csv
     else:
         methods = {}
+        from rai.recon.vggt import VggtReconstructor
+
+        vggt = VggtReconstructor(max_frames=args.vggt_frames)
         for name in [m.strip() for m in args.methods.split(",") if m.strip()]:
-            m = get_reconstructor(name)
+            m = vggt if name == "vggt" else get_reconstructor(name, vggt=vggt) \
+                if name == "vggt_ba" else get_reconstructor(name) if name != "colmap" \
+                else get_reconstructor(name, max_dense_images=args.colmap_dense_refs)
             ok, why = m.available()
             if not ok:
                 print(f"{name} unavailable: {why}")
@@ -75,10 +104,18 @@ def main(argv: list[str] | None = None) -> int:
             methods[name] = m
         views = [int(v) for v in args.views.split(",")]
         objects = None if args.objects == "all" else args.objects.split(",")
-        csv_path = run_benchmark(cfg, methods, views, args.dataset, objects, rerun=args.rerun)
+        try:
+            csv_path = run_benchmark(cfg, methods, views, args.dataset, objects,
+                                     rerun=args.rerun)
+        except TransientRunError as exc:
+            print(f"transient failure, rerun to resume in a fresh process: {exc}")
+            return 3
 
     rows = read_csv(csv_path)
     setup = []
+    if not args.from_csv:
+        setup.append(f"vggt/vggt_ba frames: {args.vggt_frames} (capped by free VRAM)")
+        setup.append(f"COLMAP dense reference frames: at most {args.colmap_dense_refs or 'all'}")
     try:
         from rai.recon.colmap import ColmapReconstructor
 
@@ -86,10 +123,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001
         pass
     meta = {
-        "title": f"Reconstruction benchmark: {args.dataset.upper()} synthetic renders",
+        "title": args.title or f"Reconstruction benchmark: {args.dataset} synthetic renders",
         "date": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         "command": command, "commit": git_commit(REPO), "csv": str(csv_path),
-        "env": environment(), "setup": setup, "limitations": LIMITATIONS,
+        "env": environment(), "setup": setup,
+        "limitations": [RIG_NOTES.get(args.dataset, f"dataset {args.dataset}")] + LIMITATIONS,
     }
     md = summary_markdown(rows, meta)
     (csv_path.parent / "summary.md").write_text(md, encoding="utf-8")

@@ -35,10 +35,15 @@ from rai.recon.base import ReconInput, ReconOutput, Reconstructor, read_points
 log = logging.getLogger(__name__)
 
 ICP_MAX_DIST_M = 0.01
+# A run has a bad pose when its camera-centre RMSE (after Sim(3)) exceeds this fraction of the
+# rig scale (mean GT camera distance from the cameras' centroid). Chosen from T002 data, which is
+# bimodal: good runs <= 0.145, bad runs >= 0.354; any value in (0.145, 0.354) flags the same runs.
+BAD_POSE_REL = 0.25
 FIELDS = [
     "method", "object", "views", "status", "reason", "n_input", "n_registered",
     "registered_ratio", "frames_used", "n_points", "runtime_s", "peak_vram_mb", "sim3_scale",
-    "cam_rmse_mm", "accuracy_mm", "completeness_mm", "chamfer_mm", "f1mm", "f2mm", "f5mm",
+    "cam_rmse_mm", "cam_rmse_rel", "bad_pose", "accuracy_mm", "completeness_mm", "chamfer_mm",
+    "f1mm", "f2mm", "f5mm",
     "icp_accuracy_mm", "icp_completeness_mm", "icp_chamfer_mm", "icp_f1mm", "icp_f2mm",
     "icp_f5mm",
 ]
@@ -51,10 +56,26 @@ def view_subset(n_total: int, k: int) -> list[int]:
     return [int(i) for i in np.floor(np.arange(k) * n_total / k)]
 
 
+class TransientRunError(RuntimeError):
+    """A run failed for an environmental reason (e.g. a CUDA error that can poison the
+    process's GPU context). Not cached; rerun the benchmark (it resumes) in a new process."""
+
+
+def run_folder(cfg: Config, dataset: str, method: str, obj: str, views: int) -> Path:
+    """Cached run results: ``runs/<dataset>/<method>/<object>/<views>/``."""
+    return cfg.data_root / "runs" / dataset / method / obj / str(views)
+
+
 @dataclass
 class GtCache:
     samples: np.ndarray
     dist: Callable[[np.ndarray], np.ndarray]
+
+
+def rig_scale(rec: Record) -> float:
+    """Mean distance of all GT camera centres from their centroid (metres)."""
+    c = np.array([np.asarray(im.T_world_cam)[:3, 3] for im in rec.images])
+    return float(np.linalg.norm(c - c.mean(0), axis=1).mean())
 
 
 def evaluate(out: ReconOutput, rec: Record, views: list[int], gt: GtCache) -> dict[str, object]:
@@ -74,7 +95,10 @@ def evaluate(out: ReconOutput, rec: Record, views: list[int], gt: GtCache) -> di
         row["status"], row["reason"] = "failed", f"alignment: {exc}"
         return row
     row["sim3_scale"] = sim.scale
-    row["cam_rmse_mm"] = float(np.sqrt(((sim.apply(est) - gt_c) ** 2).sum(1).mean())) * 1000
+    rmse = float(np.sqrt(((sim.apply(est) - gt_c) ** 2).sum(1).mean()))
+    row["cam_rmse_mm"] = rmse * 1000
+    row["cam_rmse_rel"] = rmse / rig_scale(rec)
+    row["bad_pose"] = int(row["cam_rmse_rel"] > BAD_POSE_REL)  # type: ignore[operator]
     pred = sim.apply(subsample(read_points(Path(out.points_path))))  # type: ignore[arg-type]
     m = cloud_metrics(pred, gt.samples, gt.dist)
     row.update(accuracy_mm=m.accuracy * 1000, completeness_mm=m.completeness * 1000,
@@ -117,7 +141,7 @@ def run_benchmark(
         for k in view_counts:
             views = view_subset(len(rec.images), k)
             for name, method in methods.items():
-                run_dir = cfg.data_root / "runs" / name / rec.source_id / str(k)
+                run_dir = run_folder(cfg, dataset, name, rec.source_id, k)
                 res_path = run_dir / "result.json"
                 if res_path.exists() and not rerun:
                     out = ReconOutput.load(res_path)
@@ -131,6 +155,9 @@ def run_benchmark(
                         work_dir=run_dir / "work",
                     )
                     out = method.reconstruct(inp)
+                    if out.notes.get("transient"):
+                        write_csv(csv_path, rows)
+                        raise TransientRunError(f"{name} {rec.source_id} {k} views: {out.reason}")
                     run_dir.mkdir(parents=True, exist_ok=True)
                     out.save(res_path)
                 row: dict[str, object] = {
@@ -144,6 +171,10 @@ def run_benchmark(
                 }
                 try:
                     row.update(evaluate(out, rec, views, gt))
+                except MemoryError as exc:
+                    write_csv(csv_path, rows)
+                    raise TransientRunError(f"evaluation of {name} {rec.source_id} {k}: "
+                                            f"host memory exhausted ({exc})") from exc
                 except Exception as exc:  # noqa: BLE001 - an eval failure is a recorded result
                     row["status"], row["reason"] = "failed", f"evaluation error: {exc}"
                 rows.append(row)
@@ -172,6 +203,15 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 def _f(row: dict[str, str], key: str) -> float | None:
     v = row.get(key, "")
     return float(v) if v not in ("", "None") else None
+
+
+def is_good(row: dict[str, str]) -> bool:
+    """Successful run whose poses passed the bad-pose check."""
+    return row["status"] == "ok" and row.get("bad_pose", "") in ("0", "")
+
+
+def is_bad_pose(row: dict[str, str]) -> bool:
+    return row["status"] == "ok" and row.get("bad_pose", "") == "1"
 
 
 def _stat(vals: list[float], fn: Callable[[list[float]], float], fmt: str = "{:.2f}") -> str:
@@ -225,22 +265,29 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str
     methods = sorted({r["method"] for r in rows})
     views = sorted({int(r["views"]) for r in rows}, reverse=True)
     L += ["## Results (primary: Sim(3) on camera centres, no ICP)", "",
-          "Means/medians over successful runs; failures are counted in the success column "
-          "and listed below. Distances in mm.", "",
-          "| method | views | success | reg. ratio | chamfer mean | chamfer median | "
+          "**good / bad pose / failed** counts every run. Geometry and camera columns are "
+          "means/medians over *good* runs only: a run that finished but whose camera-centre "
+          f"RMSE exceeds {BAD_POSE_REL:.2f} x the rig scale (mean GT camera distance from the "
+          "cameras' centroid) is a *bad-pose* run and is listed separately below. Failures are "
+          "listed below too. Distances in mm.", "",
+          "| method | views | good / bad pose / failed | reg. ratio | chamfer mean | "
+          "chamfer median | "
           "acc. median | compl. median | F@1mm | F@2mm | F@5mm | cam RMSE median | "
           "runtime mean (s) | peak VRAM max (MB) |",
           "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for m in methods:
         for v in views:
             rs = [r for r in rows if r["method"] == m and int(r["views"]) == v]
-            ok = [r for r in rs if r["status"] == "ok"]
+            if not rs:
+                continue
+            ok = [r for r in rs if is_good(r)]
+            n_bad = sum(is_bad_pose(r) for r in rs)
 
             def col(key: str, rows_: list[dict[str, str]] = ok) -> list[float]:
                 return [x for x in (_f(r, key) for r in rows_) if x is not None]
 
             L.append(
-                f"| {m} | {v} | {len(ok)}/{len(rs)} | "
+                f"| {m} | {v} | {len(ok)} / {n_bad} / {len(rs) - len(ok) - n_bad} | "
                 f"{_stat(col('registered_ratio', rs), statistics.mean)} | "
                 f"{_stat(col('chamfer_mm'), statistics.mean)} | "
                 f"{_stat(col('chamfer_mm'), statistics.median)} | "
@@ -254,13 +301,14 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str
                 f"{_stat(col('peak_vram_mb', rs), max, '{:.0f}')} |")
     L += ["", "## Secondary: after ICP refinement (labelled; not the primary metric)", "",
           f"Point-to-point ICP with scaling, max correspondence {ICP_MAX_DIST_M * 1000:.0f} mm, "
-          "starting from the Sim(3) alignment.", "",
+          "starting from the Sim(3) alignment. Good runs only.", "",
           "| method | views | chamfer median | F@1mm | F@2mm | F@5mm |",
           "|---|---|---|---|---|---|"]
     for m in methods:
         for v in views:
-            ok = [r for r in rows if r["method"] == m and int(r["views"]) == v
-                  and r["status"] == "ok"]
+            ok = [r for r in rows if r["method"] == m and int(r["views"]) == v and is_good(r)]
+            if not ok:
+                continue
             c = [x for x in (_f(r, "icp_chamfer_mm") for r in ok) if x is not None]
             fs = {t: [x for x in (_f(r, f"icp_f{t}mm") for r in ok) if x is not None]
                   for t in (1, 2, 5)}
@@ -268,13 +316,22 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str
                      + " | ".join(_stat(fs[t], statistics.mean, "{:.3f}") for t in (1, 2, 5))
                      + " |")
 
+    bad = [r for r in rows if is_bad_pose(r)]
+    L += ["", f"## Bad-pose runs ({len(bad)} of {len(rows)} runs; excluded from the tables)", ""]
+    L += [f"- {r['method']} / {r['object']} / {r['views']} views: cam RMSE "
+          f"{float(r['cam_rmse_mm']):.1f} mm = {float(r['cam_rmse_rel']):.2f} x rig scale, "
+          f"chamfer {float(r['chamfer_mm']):.1f} mm"
+          for r in sorted(bad, key=lambda r: (r["method"], -int(r["views"]), r["object"]))] \
+        or ["- none"]
+
     failed = [r for r in rows if r["status"] != "ok"]
     L += ["", f"## Failures ({len(failed)} of {len(rows)} runs)", ""]
     L += [f"- {r['method']} / {r['object']} / {r['views']} views: {r['reason']}"
           for r in failed] or ["- none"]
 
     L += ["", "## Worst 3 objects per method", "",
-          "Ranked by median Chamfer over view counts (a failed run counts as worst).", ""]
+          "Ranked by median Chamfer over view counts (a failed run counts as worst; "
+          "bad-pose runs are marked).", ""]
     for m in methods:
         per_obj: dict[str, list[dict[str, str]]] = {}
         for r in rows:
@@ -293,7 +350,8 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object]) -> str
                 if r["status"] == "ok":
                     parts.append(f"{r['views']}v: chamfer {float(r['chamfer_mm']):.2f} mm, "
                                  f"reg {float(r['registered_ratio']):.2f}, "
-                                 f"cam RMSE {float(r['cam_rmse_mm']):.1f} mm")
+                                 f"cam RMSE {float(r['cam_rmse_mm']):.1f} mm"
+                                 + (" (BAD POSE)" if is_bad_pose(r) else ""))
                 else:
                     parts.append(f"{r['views']}v: FAILED ({r['reason']})")
             L.append(f"- {obj}: " + "; ".join(parts))

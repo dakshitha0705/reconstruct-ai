@@ -44,12 +44,23 @@ class ReconOutput:
     notes: dict[str, object] = field(default_factory=dict)
 
     def save(self, path: Path) -> None:
-        path.write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        """Write JSON; a points file inside the result's folder is stored relative to it,
+        so run folders can be moved."""
+        d = asdict(self)
+        if self.points_path:
+            pp = Path(self.points_path)
+            try:
+                d["points_path"] = pp.resolve().relative_to(path.parent.resolve()).as_posix()
+            except ValueError:
+                d["points_path"] = str(pp)
+        path.write_text(json.dumps(d, indent=1), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> ReconOutput:
         d = json.loads(path.read_text(encoding="utf-8"))
         d["camera_centers"] = {int(k): v for k, v in d["camera_centers"].items()}
+        if d.get("points_path") and not Path(d["points_path"]).is_absolute():
+            d["points_path"] = str(path.parent / d["points_path"])
         return cls(**d)
 
 

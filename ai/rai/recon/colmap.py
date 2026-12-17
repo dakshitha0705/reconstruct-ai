@@ -35,6 +35,10 @@ class ColmapError(RuntimeError):
     pass
 
 
+class ColmapKilledError(ColmapError):
+    """COLMAP was terminated from outside; the run should be retried, not recorded."""
+
+
 def parse_images_txt(text: str) -> dict[str, np.ndarray]:
     """COLMAP images.txt -> {image name: camera centre}. Poses are world-to-camera."""
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
@@ -72,6 +76,47 @@ def failure_hint(log_path: Path) -> str:
     return f": {'; '.join(hits)}" if hits else ""
 
 
+def limit_dense_references(stereo_dir: Path, max_images: int,
+                           centers: dict[str, np.ndarray] | None = None,
+                           n_sources: int = 10) -> list[str]:
+    """Keep at most ``max_images`` evenly spaced reference images in COLMAP's
+    ``patch-match.cfg`` and ``fusion.cfg``.
+
+    Video input has hundreds of near-duplicate frames: SfM uses all of them, dense depth is
+    computed on keyframes only (as a video pipeline would). Geometric consistency needs the depth
+    maps of the *source* images too, so sources must be keyframes as well: each keyframe gets its
+    ``n_sources`` nearest other keyframes (camera-centre distance, from ``centers``). Without
+    ``centers`` the sources stay ``__auto__`` (only valid when nothing was dropped).
+    Returns the kept references.
+    """
+    pm = stereo_dir / "patch-match.cfg"
+    lines = [ln for ln in pm.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    pairs = list(zip(lines[0::2], lines[1::2], strict=True))
+    if len(pairs) > max_images:
+        keep = {int(i) for i in np.floor(np.arange(max_images) * len(pairs) / max_images)}
+        pairs = [pr for i, pr in enumerate(pairs) if i in keep]
+        if centers is None:
+            raise ValueError("camera centres are needed to choose keyframe sources")
+        refs = [a for a, _ in pairs]
+        missing = [r for r in refs if r not in centers]
+        if missing:
+            raise ValueError(f"no camera centre for {missing[:3]}")
+        C = np.array([centers[r] for r in refs])
+        d = np.linalg.norm(C[:, None] - C[None], axis=2)
+        k = min(n_sources, len(refs) - 1)
+        pairs = [(r, ", ".join(refs[j] for j in np.argsort(d[i])[1:k + 1]))
+                 for i, r in enumerate(refs)]
+    pm.write_text("".join(f"{a}\n{b}\n" for a, b in pairs), encoding="utf-8")
+    refs = [a for a, _ in pairs]
+    (stereo_dir / "fusion.cfg").write_text("".join(f"{r}\n" for r in refs), encoding="utf-8")
+    return refs
+
+
+# Exit codes meaning the process was killed from outside (session end, Ctrl+C, closed console):
+# environmental, not a reconstruction failure.
+KILLED_EXIT_CODES = {0x40010004, 0xC000013A, -1073741510, 0xC0000142}
+
+
 def quat_to_rot(q: np.ndarray) -> np.ndarray:
     w, x, y, z = q / np.linalg.norm(q)
     return np.array([
@@ -84,10 +129,12 @@ def quat_to_rot(q: np.ndarray) -> np.ndarray:
 class ColmapReconstructor(Reconstructor):
     name = "colmap"
 
-    def __init__(self, binary: str | Path | None = None, keep_dense: bool = False) -> None:
+    def __init__(self, binary: str | Path | None = None, keep_dense: bool = False,
+                 max_dense_images: int | None = None) -> None:
         raw = binary or os.environ.get(ENV_COLMAP_BIN, "")
         self.binary = Path(raw) if raw else None
         self.keep_dense = keep_dense
+        self.max_dense_images = max_dense_images
         self._opts: dict[str, str] | None = None
 
     def available(self) -> tuple[bool, str]:
@@ -138,6 +185,9 @@ class ColmapReconstructor(Reconstructor):
             fh.flush()
             proc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT,
                                   timeout=STEP_TIMEOUT_S)
+        if proc.returncode in KILLED_EXIT_CODES:
+            raise ColmapKilledError(f"`colmap {args[0]}` was terminated externally "
+                                    f"(exit {proc.returncode:#x})")
         if proc.returncode != 0:
             raise ColmapError(f"`colmap {args[0]}` exited with {proc.returncode}"
                               f"{failure_hint(log_path)} (see {log_path.name})")
@@ -197,12 +247,18 @@ class ColmapReconstructor(Reconstructor):
                 self._run(log_path, "image_undistorter", "--image_path", str(img_dir),
                           "--input_path", str(best), "--output_path", str(dense),
                           "--output_type", "COLMAP")
+                if self.max_dense_images:
+                    refs = limit_dense_references(dense / "stereo", self.max_dense_images,
+                                                  centers=best_centers)
+                    out.notes["dense_reference_images"] = len(refs)
                 self._run(log_path, "patch_match_stereo", "--workspace_path", str(dense),
                           "--PatchMatchStereo.geom_consistency", "1")
                 self._run(log_path, "stereo_fusion", "--workspace_path", str(dense),
                           "--input_type", "geometric", "--output_path", str(fused))
             except (ColmapError, subprocess.TimeoutExpired, OSError) as exc:
                 error = str(exc)
+                if isinstance(exc, ColmapKilledError):
+                    out.notes["transient"] = True
         if error:
             out.reason = error
             return self._finish(out, gpu, work, timer)
