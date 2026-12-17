@@ -119,6 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     ms.add_argument("--paper", choices=["A4", "A3"], default="A4", help="which mat the scenes use")
     ms.add_argument("--methods", default="colmap,vggt")
     ms.add_argument("--out", type=Path, required=True, help="results CSV")
+    ms.add_argument("--rescore-colmap", action="store_true",
+                    help="recompute GT-based columns of COLMAP rows from cached cameras")
     ms.add_argument("--report", type=Path, help="also write a markdown report")
     ms.add_argument("--from-csv", action="store_true",
                     help="only rebuild the report from the existing --out CSV")
@@ -291,7 +293,11 @@ def mat_main(args: argparse.Namespace, argv: list[str] | None = None) -> int:
             print(f"{name} unavailable: {why}")
             return 2
         methods[name] = (m, name != "colmap")
-    if not args.from_csv:
+    if args.rescore_colmap:
+        from rai.bench.mat_scale import rescore_colmap
+
+        print(f"{len(rescore_colmap(cfg, args.out, args.paper))} rows -> {args.out}")
+    elif not args.from_csv:
         objects = None if args.objects == "all" else args.objects.split(",")
         rows = run(cfg, methods, objects, args.out, paper=args.paper)
         print(f"{len(rows)} rows -> {args.out}")

@@ -26,7 +26,7 @@ from rai.calibration.synth import mat_renderer
 from rai.config import Config
 from rai.data.record import Record
 from rai.data.render import Camera, MeshRenderer, fit_radius, orbit_rig, render_scene
-from rai.eval.metrics import mesh_distance_fn, subsample, umeyama
+from rai.eval.metrics import mesh_distance_fn, subsample, umeyama_robust
 from rai.geometry.io import load_glb
 from rai.recon.base import ReconInput, Reconstructor, read_points
 
@@ -40,7 +40,7 @@ ABOVE_MAT_M = 0.003  # object points: higher than this above the mat plane
 FIELDS = ["object", "method", "mat", "status", "reason", "extent_mm", "footprint_x_mm",
           "footprint_y_mm", "n_views", "n_registered",
           "mat_images", "mat_corners", "mat_rms_mm", "rejected_obs", "scale_err_pct",
-          "cam_err_mm", "obj_points", "obj_acc_median_mm", "obj_acc_p90_mm"]
+          "cam_err_mm", "cam_outliers", "obj_points", "obj_acc_median_mm", "obj_acc_p90_mm"]
 
 
 @dataclass
@@ -141,7 +141,10 @@ def score(scene: Scene, method: Reconstructor, board: BoardConfig, work: Path,
         return row
     est = np.array([np.asarray(out.cameras[i]["T_world_cam"])[:3, 3] for i in idx])
     gt_c = np.array([scene.cameras[i].T_world_cam[:3, 3] for i in idx])
-    s_gt = umeyama(est, gt_c).scale  # GT used for scoring only
+    # GT used for scoring only. Robust: a few grossly misplaced cameras (which the mat fit
+    # rejects) must not bias the reference scale.
+    ref, inl = umeyama_robust(est, gt_c)
+    s_gt = ref.scale
     cam_err = np.linalg.norm(al.apply(est) - gt_c, axis=1)
     pts = al.apply(subsample(read_points(Path(out.points_path))))  # type: ignore[arg-type]
     pts = pts[pts[:, 2] > ABOVE_MAT_M]
@@ -151,6 +154,7 @@ def score(scene: Scene, method: Reconstructor, board: BoardConfig, work: Path,
                rejected_obs=al.rejected_observations,
                scale_err_pct=(al.scale / s_gt - 1) * 100,
                cam_err_mm=float(np.sqrt((cam_err**2).mean())) * 1000,
+               cam_outliers=int((~inl).sum()),
                obj_points=len(pts), obj_acc_median_mm=float(np.median(acc)),
                obj_acc_p90_mm=float(np.percentile(acc, 90)))
     return row
@@ -196,6 +200,49 @@ def run(cfg: Config, methods: dict[str, tuple[Reconstructor, bool]],
                      row.get("reason", ""), row.get("scale_err_pct"))
             _write(out_csv, merge_rows(kept, rows))
     return merge_rows(kept, rows)
+
+
+def rescore_colmap(cfg: Config, out_csv: Path, paper: str = "A4") -> list[dict[str, object]]:
+    """Recompute the GT-based columns of successful COLMAP rows from the cameras COLMAP left in
+    its run folder (sparse_txt), without reconstructing again. The mat alignment is recomputed
+    the same way ``score`` does; object accuracy does not depend on the GT reference and is kept.
+    """
+    from rai.recon.colmap import parse_cameras_txt, parse_images_txt_poses
+
+    board = load_board(paper)
+    tag = "gso-mat" if paper == "A4" else f"gso-mat-{paper.lower()}"
+    rows: list[dict[str, object]] = list(read_rows(out_csv))
+    for r in rows:
+        if r["method"] != "colmap" or r["status"] != "ok":
+            continue
+        run_dir = cfg.data_root / "runs" / tag / "colmap" / str(r["object"])
+        scene_dir = cfg.data_root / "bench-data" / tag / str(r["object"])
+        # as the reconstructor does: the sparse model with the most registered images
+        models = [(parse_images_txt_poses(f.read_text(encoding="utf-8")), f.parent)
+                  for f in sorted((run_dir / "sparse_txt").glob("*/images.txt"))]
+        poses, st = max(models, key=lambda m: len(m[0]))
+        cams = parse_cameras_txt((st / "cameras.txt").read_text(encoding="utf-8"))
+        gt = json.loads((scene_dir / "cameras.json").read_text(encoding="utf-8"))
+        names = sorted(poses)
+        found, dets = select_board([cv2.imread(str(scene_dir / "images" / n)) for n in names],
+                                   load_boards())
+        if found != board:
+            raise RuntimeError(f"{r['object']}: detected the {found.paper} mat")
+        Ts = [poses[n][1] for n in names]
+        al = align_to_mat(board, dets, [cams[poses[n][0]][0] for n in names], Ts)
+        est = np.array([T[:3, 3] for T in Ts])
+        gt_c = np.array([np.asarray(gt[int(Path(n).stem)]["T_world_cam"])[:3, 3]
+                         for n in names])
+        ref, inl = umeyama_robust(est, gt_c)
+        cam_err = np.linalg.norm(al.apply(est) - gt_c, axis=1)
+        old = r["scale_err_pct"]
+        r.update(scale_err_pct=(al.scale / ref.scale - 1) * 100,
+                 cam_err_mm=float(np.sqrt((cam_err**2).mean())) * 1000,
+                 cam_outliers=int((~inl).sum()))
+        log.info("rescored colmap %s: scale err %s -> %.3f %%, %d camera outliers",
+                 r["object"], old, r["scale_err_pct"], r["cam_outliers"])
+    _write(out_csv, rows)
+    return rows
 
 
 def footprint(gt_on_mat: Path) -> dict[str, float]:
@@ -260,9 +307,12 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object],
               f"{board.square_length_mm:g} mm (board area {w:g} x {h:g} mm).", ""]
     L += ["## Results", "",
           "Everything is in the mat's world frame, scaled by the mat alone (no ground-truth "
-          "alignment). Scale error = recovered scale / true scale - 1. Camera error = RMSE of "
-          "camera centres vs. ground truth in the mat frame. Object accuracy = distance from "
-          "reconstructed object points (> 3 mm above the mat) to the GT mesh. Statistics over "
+          "alignment). Scale error = recovered scale / true scale - 1; the true scale comes from a "
+          "robust similarity fit of the method's camera centres to the GT ones (cameras off by "
+          "more than 3 x the median residual are excluded and counted as camera outliers). "
+          "Camera error = RMSE of all camera centres vs. ground truth in the mat frame. "
+          "Object accuracy = distance from reconstructed object points (> 3 mm above the mat) "
+          "to the GT mesh. Statistics over "
           "successful runs.", "",
           "| method | ok / failed | abs. scale error median (%) | p90 (%) | max (%) | "
           "camera error median (mm) | object accuracy median (mm) | object accuracy p90 "
@@ -302,13 +352,14 @@ def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object],
         L.append("- none")
     L += ["", "## Per object", "",
           "| object | footprint / largest dim. | method | status | registered | "
-          "mat images | mat corners | scale error (%) | camera error (mm) | object acc. median "
-          "(mm) |", "|---|---|---|---|---|---|---|---|---|---|"]
+          "mat images | mat corners | scale error (%) | camera error (mm) | camera outliers | "
+          "object acc. median (mm) |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in sorted(rows, key=lambda r: (fl(r, "extent_mm"), r["object"], r["method"])):
         ok = r["status"] == "ok"
         L.append(f"| {r['object']} | {fp(r)} | {r['method']} | {r['status']} | "
                  f"{r['n_registered']} | {r['mat_images']} | {r['mat_corners']} | "
                  + (f"{fl(r, 'scale_err_pct'):+.2f} | {fl(r, 'cam_err_mm'):.1f} | "
-                    f"{fl(r, 'obj_acc_median_mm'):.2f} |" if ok else "| | |"))
+                    f"{r.get('cam_outliers') or '-'} | "
+                    f"{fl(r, 'obj_acc_median_mm'):.2f} |" if ok else "| | | |"))
     L += ["", "## Limitations", ""] + [f"- {x}" for x in meta.get("limitations", [])]  # type: ignore[union-attr]
     return "\n".join(L).rstrip() + "\n"

@@ -4,11 +4,13 @@ import trimesh
 from scipy.spatial.transform import Rotation
 
 from rai.eval.metrics import (
+    Sim3,
     cloud_metrics,
     icp_refine,
     mesh_distance_fn,
     sample_surface,
     umeyama,
+    umeyama_robust,
 )
 
 
@@ -88,3 +90,24 @@ def test_icp_removes_small_offset():
     T = icp_refine(pred, gt, max_dist=0.01)
     moved = pred @ T[:3, :3].T + T[:3, 3]
     assert np.abs(moved - gt).max() < 2e-4
+
+
+def test_umeyama_robust_ignores_a_few_misplaced_cameras():
+    rng = np.random.default_rng(0)
+    gt = rng.normal(size=(36, 3)) * 0.5
+    true = Sim3(scale=0.1, R=np.eye(3), t=np.array([1.0, 2.0, 3.0]))
+    est = (gt - true.t) / true.scale  # gt = true.apply(est)
+    est = est + rng.normal(scale=1e-3, size=est.shape)
+    est[[4, 5, 6]] += 9.0  # three cameras ~0.9 m off in GT units, as in the A3 COLMAP run
+    assert abs(umeyama(est, gt).scale / 0.1 - 1) > 0.05  # plain fit is biased
+    sim, inl = umeyama_robust(est, gt)
+    assert abs(sim.scale / 0.1 - 1) < 1e-3
+    assert list(np.flatnonzero(~inl)) == [4, 5, 6]
+
+
+def test_umeyama_robust_keeps_all_clean_pairs():
+    rng = np.random.default_rng(1)
+    src = rng.normal(size=(20, 3))
+    dst = 2.0 * src + rng.normal(scale=1e-4, size=src.shape)
+    sim, inl = umeyama_robust(src, dst)
+    assert inl.all() and abs(sim.scale - 2.0) < 1e-3

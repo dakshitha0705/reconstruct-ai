@@ -62,6 +62,28 @@ def umeyama(src: np.ndarray, dst: np.ndarray, with_scale: bool = True) -> Sim3:
     return Sim3(scale=s, R=R, t=t)
 
 
+def umeyama_robust(src: np.ndarray, dst: np.ndarray, max_iter: int = 5,
+                   min_inlier_frac: float = 0.5) -> tuple[Sim3, np.ndarray]:
+    """Umeyama with iterative outlier rejection, for references that a few grossly wrong
+    correspondences (e.g. misplaced cameras) must not bias. A pair is an outlier when its residual
+    exceeds max(3 x median residual, 1 % of the RMS spread of ``dst``). Returns (transform,
+    inlier mask); falls back to all pairs if fewer than ``min_inlier_frac`` would remain."""
+    src, dst = np.asarray(src, float), np.asarray(dst, float)
+    floor = 0.01 * float(np.sqrt(((dst - dst.mean(0)) ** 2).sum(1).mean()))
+    keep = np.ones(len(src), bool)
+    sim = umeyama(src, dst)
+    for _ in range(max_iter):
+        res = np.linalg.norm(sim.apply(src) - dst, axis=1)
+        new = res <= max(3 * float(np.median(res[keep])), floor)
+        if new.sum() < max(3, min_inlier_frac * len(src)):
+            return umeyama(src, dst), np.ones(len(src), bool)
+        if np.array_equal(new, keep):
+            break
+        keep = new
+        sim = umeyama(src[keep], dst[keep])
+    return sim, keep
+
+
 def sample_surface(mesh: trimesh.Trimesh, n: int = GT_SAMPLES, seed: int = 0) -> np.ndarray:
     pts, _ = trimesh.sample.sample_surface(mesh, n, seed=seed)
     return np.asarray(pts)
