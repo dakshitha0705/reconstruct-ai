@@ -8,6 +8,7 @@ Read from the official sources on the date above. Re-check before any commercial
 | VGGT-1B weights | `facebook/VGGT-1B` @ `860abec7937da0a4c03c41d3c269c366e82abdf9` (`model.safetensors`, 5,026,367,224 bytes) | `cc-by-nc-4.0` (Hugging Face model card metadata). The repo README states the original checkpoint "remains non-commercial" | https://huggingface.co/facebook/VGGT-1B | **Development/benchmark only** (CLAUDE.md rule 9). Not for the product |
 | VGGT-1B-Commercial weights | not downloaded | Per the VGGT README, the only checkpoint licensed for commercial use; access requires an application form | https://huggingface.co/facebook/VGGT-1B-Commercial | Needs the user (account + form), see PROGRESS.md |
 | COLMAP | 3.12.6 official Windows CUDA build (commit 4d5b60e, 2025-09-17) | "new BSD license" for COLMAP itself; dependencies separately licensed | https://github.com/colmap/colmap/blob/main/LICENSE | Allowed |
+| OpenCV (`opencv-python-headless`) | 5.1.0.95 (PyPI wheel) | "Apache 2.0" (package metadata, `pip show`); OpenCV is Apache-2.0 since 4.5.0 | https://pypi.org/project/opencv-python-headless/ , https://opencv.org/license/ | Allowed (T004 frame selection) |
 
 Notes
 - VGGT README also states: if results are published, the use of the Research Materials must be
