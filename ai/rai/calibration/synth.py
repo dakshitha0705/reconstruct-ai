@@ -7,15 +7,16 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from rai.calibration.board import REPO_ROOT, BoardConfig
+from rai.calibration.board import MAT_DIR, BoardConfig
 from rai.data.render import MeshRenderer
 
-MAT_PNG = REPO_ROOT / "scripts" / "calibration" / "charuco_mat_A4.png"
+MAT_PNG = MAT_DIR / "charuco_mat_A4.png"
 
 
-def mat_renderer(board: BoardConfig, png: Path = MAT_PNG, margin_mm: float = 12.0,
+def mat_renderer(board: BoardConfig, png: Path | None = None, margin_mm: float = 12.0,
                  px_per_mm: float = 8.0, z: float = 0.0) -> MeshRenderer:
     """Textured quad of the printed board (with a white paper margin) in the mat world frame."""
+    png = png or board.png_path
     img = cv2.imread(str(png), cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise FileNotFoundError(png)
