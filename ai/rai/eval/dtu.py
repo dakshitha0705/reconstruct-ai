@@ -37,7 +37,44 @@ class DtuScore:
 
 
 def reduce_points(points: np.ndarray, spacing: float = DOWNSAMPLE_MM, seed: int = 0) -> np.ndarray:
-    """Greedy thinning: visit points in random order, drop all others within ``spacing``."""
+    """Greedy thinning: visit points in a seeded random order; a visited point that is still kept
+    drops every later point within ``spacing``.
+
+    Computed exactly, without a Python loop over points: the result of that sequential greedy is
+    the lexicographically first maximal independent set of the "within spacing" graph, which is
+    found in rounds: a point whose earlier neighbours are all dropped is kept, and a point with a
+    kept earlier neighbour is dropped. ``_reduce_points_loop`` is the plain loop (tests compare
+    the two)."""
+    if len(points) == 0:
+        return points
+    rng = np.random.default_rng(seed)
+    pts = points[rng.permutation(len(points))]
+    pairs = cKDTree(pts).query_pairs(spacing, output_type="ndarray")  # rows (i, j), i < j
+    if len(pairs) == 0:
+        return pts
+    i, j = pairs[:, 0], pairs[:, 1]
+    UNDECIDED, KEEP, DROP = 0, 1, 2
+    state = np.zeros(len(pts), np.int8)
+    state[np.setdiff1d(np.arange(len(pts)), j)] = KEEP  # no earlier neighbour at all
+    while True:
+        live = state[j] == UNDECIDED
+        if not live.any():
+            break
+        i, j = i[live], j[live]
+        state[j[state[i] == KEEP]] = DROP
+        live = state[j] == UNDECIDED
+        i, j = i[live], j[live]
+        blocked = np.zeros(len(pts), bool)
+        blocked[j[state[i] == UNDECIDED]] = True
+        ready = (state == UNDECIDED) & ~blocked
+        state[ready] = KEEP
+    state[state == UNDECIDED] = KEEP
+    return pts[state == KEEP]
+
+
+def _reduce_points_loop(points: np.ndarray, spacing: float = DOWNSAMPLE_MM,
+                        seed: int = 0) -> np.ndarray:
+    """Reference implementation of :func:`reduce_points` (one Python iteration per point)."""
     if len(points) == 0:
         return points
     rng = np.random.default_rng(seed)
@@ -93,7 +130,7 @@ def score(pred_mm: np.ndarray, gt_mm: np.ndarray, obs_mask: np.ndarray, bb: np.n
     if len(pred_obs) == 0:
         return DtuScore(float("nan"), float("nan"), 0, len(gt_above))
     tree = gt_tree if gt_tree is not None else cKDTree(gt_mm)
-    d_acc = tree.query(pred_obs, distance_upper_bound=MAX_DIST_MM)[0]
-    d_comp = cKDTree(pred).query(gt_above, distance_upper_bound=MAX_DIST_MM)[0]
+    d_acc = tree.query(pred_obs, distance_upper_bound=MAX_DIST_MM, workers=-1)[0]
+    d_comp = cKDTree(pred).query(gt_above, distance_upper_bound=MAX_DIST_MM, workers=-1)[0]
     return DtuScore(_mean_below(d_acc, MAX_DIST_MM), _mean_below(d_comp, MAX_DIST_MM),
                     len(pred_obs), len(gt_above))

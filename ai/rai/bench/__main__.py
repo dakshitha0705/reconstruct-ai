@@ -126,7 +126,19 @@ def main(argv: list[str] | None = None) -> int:
                     help="benchmark results to evaluate, e.g. gso=D:/.../results.csv")
     en.add_argument("--agree-rel", type=float, default=0.10)
     en.add_argument("--report", type=Path)
+    dd = sub.add_parser("dtu-diag", help="T006a: decompose DTU official scores of finished runs")
+    dd.add_argument("--methods", default="vggt,vggt_ba,colmap")
+    dd.add_argument("--views", default="49")
+    dd.add_argument("--scans", default="all")
+    dd.add_argument("--out", type=Path, required=True, help="results CSV")
     args = p.parse_args(argv)
+    if args.cmd == "dtu-diag":
+        from rai.bench.dtu_diag import run as dtu_diag_run
+
+        dtu_diag_run(load_config(), args.methods.split(","),
+                     [int(v) for v in args.views.split(",")], args.out,
+                     None if args.scans == "all" else args.scans.split(","))
+        return 0
     if args.cmd == "ensemble":
         return ensemble_main(args, argv)
     if args.cmd == "frames":
