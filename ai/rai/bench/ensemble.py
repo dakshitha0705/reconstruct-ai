@@ -36,21 +36,42 @@ def load_runs(cfg: Config, dataset: str, obj: str, views: int, methods: list[str
     return runs
 
 
-def _outcome(row: dict[str, str] | None) -> tuple[str, float | None]:
-    """'good' (with chamfer) | 'bad_pose' | 'failed' | 'none' for a GT row."""
+QUALITY_LABELS = {
+    "dtu_overall_mm": "DTU overall, official metric (mm)",
+    "chamfer_rel": "chamfer (% of GT diagonal)",
+    "chamfer_mm": "chamfer (mm)",
+}
+
+
+def quality_column(rows: list[dict[str, str]], scale_known: bool = True) -> str:
+    """Geometry quality used to rank good results: DTU's official metric when the benchmark
+    computed it (the generic Chamfer there counts unmasked background), the unit-free
+    relative Chamfer when the dataset's scale is unknown, otherwise Chamfer in mm."""
+    ok = [r for r in rows if r["status"] == "ok"]
+    if ok and all(r.get("dtu_overall_mm") for r in ok):
+        return "dtu_overall_mm"
+    if not scale_known and ok and all(r.get("chamfer_rel") for r in ok):
+        return "chamfer_rel"
+    return "chamfer_mm"
+
+
+def _outcome(row: dict[str, str] | None, col: str = "chamfer_mm") -> tuple[str, float | None]:
+    """'good' (with its quality value) | 'bad_pose' | 'failed' | 'none' for a GT row."""
     if row is None:
         return "none", None
     if row["status"] != "ok":
         return "failed", None
     if row.get("bad_pose") == "1":
         return "bad_pose", None
-    return "good", float(row["chamfer_mm"])
+    v = float(row[col])
+    return "good", v * 100 if col == "chamfer_rel" else v
 
 
 def evaluate(cfg: Config, dataset: str, csv_path: Path,
              settings: ScorerSettings | None = None) -> dict[str, object]:
     s = settings or ScorerSettings()
     rows = read_csv(csv_path)
+    col = quality_column(rows, _scale_known(cfg, dataset, rows))
     methods = sorted({r["method"] for r in rows})
     gt = {(r["object"], int(r["views"]), r["method"]): r for r in rows}
     cases = sorted({(r["object"], int(r["views"])) for r in rows})
@@ -64,17 +85,28 @@ def evaluate(cfg: Config, dataset: str, csv_path: Path,
             g = gt.get((obj, v, m))
             if g and g["status"] == "ok" and g.get("bad_pose") in ("0", "1"):
                 conf[(g["bad_pose"] == "1", ver.suspect)] += 1
-        picks["scorer"].append(_outcome(gt.get((obj, v, ch.method))) if ch.method
+        picks["scorer"].append(_outcome(gt.get((obj, v, ch.method)), col) if ch.method
                                else ("asked for more", None))
         for m in methods:
-            picks[f"always {m}"].append(_outcome(gt.get((obj, v, m))))
-        outs = [(m, _outcome(gt.get((obj, v, m)))) for m in methods]
+            picks[f"always {m}"].append(_outcome(gt.get((obj, v, m)), col))
+        outs = [(m, _outcome(gt.get((obj, v, m)), col)) for m in methods]
         good = [(c, m) for m, (k, c) in outs if k == "good"]
         picks["oracle"].append(("good", min(good)[0]) if good else ("asked for more", None))
-        decisions.append((obj, v, ch.method, ch.reason, _outcome(gt.get((obj, v, ch.method)))
+        decisions.append((obj, v, ch.method, ch.reason, _outcome(gt.get((obj, v, ch.method)), col)
                           if ch.method else ("asked for more", None)))
     return {"conf": dict(conf), "picks": dict(picks), "decisions": decisions,
-            "n_cases": len(cases), "settings": s}
+            "n_cases": len(cases), "settings": s, "quality": col}
+
+
+def _scale_known(cfg: Config, dataset: str, rows: list[dict[str, str]]) -> bool:
+    """From the first object's record; True when it cannot be read (metric by default)."""
+    from rai.data.record import Record
+
+    for r in rows:
+        rp = cfg.processed_dir(dataset) / r["object"] / "record.json"
+        if rp.is_file():
+            return bool(Record.load(rp).scale_known)
+    return True
 
 
 def summary_lines(name: str, res: dict[str, object]) -> list[str]:
@@ -87,7 +119,8 @@ def summary_lines(name: str, res: dict[str, object]) -> list[str]:
          f"| GT bad pose | {tp} | {fn} |", f"| GT good pose | {fp} | {tn} |", "",
          f"Recall of bad poses: {tp}/{tp + fn}; good runs wrongly flagged: {fp}/{fp + tn}.", "",
          "| strategy | good result | bad pose returned | failed / no run | asked for more "
-         "captures | chamfer median of good (mm) |", "|---|---|---|---|---|---|"]
+         f"captures | median {QUALITY_LABELS[str(res.get('quality', 'chamfer_mm'))]} of good |",
+         "|---|---|---|---|---|---|"]
     picks: dict = res["picks"]  # type: ignore[assignment]
     for k in ["scorer", *sorted(x for x in picks if x.startswith("always")), "oracle"]:
         p = picks[k]

@@ -92,3 +92,15 @@ def test_registration_is_judged_against_the_frames_a_method_used(tmp_path):
     (r,) = load_runs(cfg, "ds", "obj", 216, ["vggt"])
     assert r.registered_ratio == 1.0
     assert not judge([r])["vggt"].suspect
+
+
+def test_quality_column_prefers_official_dtu_then_unit_free_chamfer():
+    from rai.bench.ensemble import _outcome, quality_column
+
+    ok = {"status": "ok", "bad_pose": "0", "chamfer_mm": "12.0", "chamfer_rel": "0.02"}
+    assert quality_column([dict(ok, dtu_overall_mm="0.9"), {"status": "failed"}]) == \
+        "dtu_overall_mm"
+    assert quality_column([dict(ok, dtu_overall_mm="")], scale_known=False) == "chamfer_rel"
+    assert quality_column([dict(ok, dtu_overall_mm="")]) == "chamfer_mm"
+    assert _outcome(dict(ok), "chamfer_rel") == ("good", 2.0)  # percent
+    assert _outcome(dict(ok, dtu_overall_mm="0.9"), "dtu_overall_mm") == ("good", 0.9)
