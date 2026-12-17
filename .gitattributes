@@ -1,0 +1,7 @@
+# Binary assets: never convert line endings (a CRLF-converted PDF is corrupt).
+*.pdf binary
+*.png binary
+*.jpg binary
+*.glb binary
+*.ply binary
+*.npz binary
