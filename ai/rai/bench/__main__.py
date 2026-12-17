@@ -66,6 +66,11 @@ LIMITATIONS = [
     "--colmap-dense-refs evenly spaced registered frames, each matched against any registered "
     "frame (keyframe MVS, as for video). With <= that many views every frame is a reference, "
     "as in T002.",
+    "COLMAP with object masks: masks restrict features, and fused points are kept only where most "
+    "of COLMAP's own cameras that see them place them inside the mask (as VGGT's depth is masked "
+    "per pixel). Runs before 2026-12-17 13:00 IST (GSO) predate this filter.",
+    "COLMAP is not deterministic across runs on GPU (SfM registration can differ between reruns); "
+    "one run per configuration.",
     "VGGT+BA: SIFT tracks are triangulated and bundle-adjusted only on VGGT's frames; points "
     "are VGGT depth re-posed with the refined cameras (not COLMAP dense stereo).",
 ]
@@ -164,7 +169,11 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = read_csv(csv_path)
     setup = []
-    if not args.from_csv:
+    if args.from_csv:
+        setup.append("Report regenerated from the results CSV of an earlier run; per-run settings "
+                     "(e.g. VGGT frames_used, COLMAP dense references) are in each run's "
+                     "result.json, and the run commit is in the run's original report")
+    else:
         setup.append(f"vggt/vggt_ba frames: {args.vggt_frames} (capped by free VRAM)")
         setup.append(f"COLMAP dense reference frames: at most {args.colmap_dense_refs or 'all'}")
     try:
