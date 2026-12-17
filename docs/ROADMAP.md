@@ -13,9 +13,13 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [x] T004 Frame selection from video (blur, duplicates, overlap, elevation coverage) + tests on CO3D-style sequences
 - [x] T005 ChArUco mat detection → metric scale + world frame; validated on synthetic renders with a mat
 - [x] T006 Reconstruction ensemble scorer (choose best method per object; record why)
+- [x] T006a DTU gap diagnosis: VGGT 2.5 mm vs paper 0.38 mm (user-requested)
+- [x] T005a A3 ChArUco mat for objects over ~25 cm (user-requested)
+- [x] T006b End-to-end `python -m rai.pipeline run <video|folder>` for real captures (user-requested)
+- [ ] T005b Mat-scale sanity: treat a high rejected-corner fraction as a failed scale (found in T005a)
 
 ## v0.2 — Damage + completion
-- [ ] T007 Synthetic damage generator (missing region, fracture, chip, scan gap) with separate labels
+- [x] T007 Synthetic damage generator (missing region, fracture, chip, scan gap) with separate labels
 - [ ] T008 Fantastic Breaks + ShapeNet subset adapters; cross-dataset dedup (shape embeddings) + splits
 - [ ] T009 Damage map: observed / unobserved / missing / fractured (visibility + fracture edges + symmetry)
 - [ ] T010 Completion router + symmetry strategy
