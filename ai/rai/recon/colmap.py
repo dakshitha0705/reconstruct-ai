@@ -23,7 +23,7 @@ from rai.recon.base import (
     Reconstructor,
     Timer,
     mask_vote,
-    read_points,
+    read_points_colors,
     write_points,
 )
 
@@ -307,7 +307,7 @@ class ColmapReconstructor(Reconstructor):
             out.reason = error
             return self._finish(out, gpu, work, timer)
 
-        pts = read_points(fused) if fused.exists() else np.zeros((0, 3))
+        pts, rgb = read_points_colors(fused) if fused.exists() else (np.zeros((0, 3)), None)
         out.camera_centers = {names.index(n): c.tolist() for n, c in best_centers.items()}
         if best_txt is not None:
             cams = parse_cameras_txt((best_txt / "cameras.txt").read_text(encoding="utf-8"))
@@ -325,11 +325,12 @@ class ColmapReconstructor(Reconstructor):
             keep = mask_vote(pts, out.cameras, inp.masks)
             out.notes["mask_vote_removed"] = int((~keep).sum())
             pts = pts[keep]
+            rgb = rgb[keep] if rgb is not None else None
             if len(pts) == 0:
                 out.reason = "no fused point lies inside the object masks"
                 return self._finish(out, gpu, work, timer)
         points_path = work / "points.ply"
-        write_points(points_path, pts)
+        write_points(points_path, pts, None if rgb is None else rgb / 255.0)
         out.points_path = str(points_path)
         out.n_points = len(pts)
         out.status = "ok"

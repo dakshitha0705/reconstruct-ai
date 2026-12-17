@@ -1,0 +1,149 @@
+"""End-to-end pipeline (T006b) with stand-in reconstructors: no GPU, no COLMAP."""
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+import trimesh
+from scipy.spatial.transform import Rotation
+
+from rai.calibration.board import load_board
+from rai.calibration.synth import mat_renderer
+from rai.data.render import Camera as Cam
+from rai.data.render import MeshRenderer, intrinsics, look_at, render_scene
+from rai.geometry.io import load_point_cloud_glb
+from rai.pipeline.run import PipelineSettings, run_pipeline
+from rai.recon.base import ReconInput, ReconOutput, Reconstructor, write_points
+
+BOX = (0.08, 0.06, 0.10)  # object on the mat, metres
+S_TRUE = 0.37  # world = S * R @ recon + t; unknown to the pipeline
+R_TRUE = Rotation.from_euler("xyz", [20, -35, 110], degrees=True).as_matrix()
+T_TRUE = np.array([0.3, -0.1, 0.2])
+
+
+def _cams(n: int = 16, ss: int = 1) -> list[Cam]:
+    w, h = 640 * ss, 480 * ss
+    K = intrinsics(w, h, 55.0)
+    out = []
+    for i in range(n):
+        a = 2 * np.pi * i / n
+        e = np.radians(40 if i % 2 else 60)
+        eye = 0.45 * np.array([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)])
+        out.append(Cam(K=K, T_world_cam=look_at(eye, [0, 0, 0.03]), width=w, height=h))
+    return out
+
+
+def to_recon(p: np.ndarray) -> np.ndarray:
+    return (p - T_TRUE) @ R_TRUE / S_TRUE
+
+
+@pytest.fixture(scope="module")
+def capture(tmp_path_factory) -> Path:
+    """A folder of rendered images: the A4 mat with a box standing on it."""
+    d = tmp_path_factory.mktemp("capture")
+    box = trimesh.creation.box(extents=BOX)
+    box.apply_translation([0, 0, BOX[2] / 2])
+    rs = [mat_renderer(load_board("A4")), MeshRenderer(box.vertices, box.faces)]
+    for i, c in enumerate(_cams(ss=2)):
+        img = cv2.resize(render_scene(rs, c).rgb, (640, 480), interpolation=cv2.INTER_AREA)
+        cv2.imwrite(str(d / f"{i:03d}.png"), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+    return d
+
+
+class FakeRecon(Reconstructor):
+    """Returns the true cameras (in a scaled, rotated frame) and points on the box, the mat
+    and a far-away wall; ``pose_noise`` perturbs camera centres (relative to the rig)."""
+
+    def __init__(self, name: str, pose_noise: float = 0.0, fail: bool = False) -> None:
+        self.name, self.pose_noise, self.fail = name, pose_noise, fail
+
+    def available(self) -> tuple[bool, str]:
+        return True, ""
+
+    def reconstruct(self, inp: ReconInput) -> ReconOutput:
+        out = ReconOutput(method=self.name, status="failed", n_input=len(inp.images))
+        if self.fail:
+            out.reason = "stand-in failure"
+            return out
+        cams = _cams()
+        rng = np.random.default_rng(len(self.name))
+        for k, p in enumerate(inp.images):
+            c = cams[int(Path(p).stem.split("_")[1])]
+            T = c.T_world_cam.copy()
+            T[:3, 3] += rng.normal(0, self.pose_noise * 0.45, 3)
+            Tr = np.eye(4)
+            Tr[:3, :3] = R_TRUE.T @ T[:3, :3]
+            Tr[:3, 3] = to_recon(T[:3, 3])
+            out.cameras[k] = {"K": c.K.tolist(), "T_world_cam": Tr.tolist()}
+            out.camera_centers[k] = Tr[:3, 3].tolist()
+        box = trimesh.creation.box(extents=BOX)
+        box.apply_translation([0, 0, BOX[2] / 2])
+        on_box = box.sample(4000, seed=1)
+        on_box = on_box[on_box[:, 2] > 0.001]  # the base is not visible
+        g = np.random.default_rng(2)
+        mat = np.c_[g.uniform(-0.1, 0.1, (2000, 2)), np.zeros(2000)]
+        wall = np.c_[g.uniform(-1, 1, 500), np.full(500, 1.5), g.uniform(0, 1, 500)]
+        pts = np.concatenate([on_box, mat, wall])
+        cols = np.zeros((len(pts), 3))
+        cols[: len(on_box)] = [1.0, 0.0, 0.0]
+        path = inp.work_dir / "points.ply"
+        write_points(path, to_recon(pts), cols)
+        out.points_path, out.n_points = str(path), len(pts)
+        out.n_registered, out.status = len(out.cameras), "ok"
+        return out
+
+
+def test_capture_to_metric_glb_with_observed_points(capture, tmp_path):
+    recons = {"colmap": FakeRecon("colmap", 0.002), "vggt": FakeRecon("vggt", 0.01)}
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt")),
+                       reconstructors=recons)
+    assert res.status == "ok", res.message
+    assert res.exit_code == 0
+    st = res.report["stages"]
+    assert st["choice"]["method"] == "colmap"  # confirmed by vggt, first in preference
+    assert st["scale"]["ok"] and st["scale"]["paper"] == "A4"
+    pts, cols, src, extras = load_point_cloud_glb(Path(res.model_path))
+    assert extras["units"] == "m" and set(src) == {"observed"}
+    # mat plane and the wall are cropped away; the box comes out in metres, Z up
+    assert (cols == [255, 0, 0]).all()
+    ext = pts.max(0) - pts.min(0)
+    assert np.allclose(ext[:2], BOX[:2], atol=0.002)
+    assert abs(pts[:, 2].max() - BOX[2]) < 0.002
+    assert (tmp_path / "report.md").read_text(encoding="utf-8").count("A4 mat") >= 1
+    assert len(list((tmp_path / "frames").glob("*.jpg"))) == st["frames"]["used"]
+
+
+@pytest.mark.parametrize("case", ["contradiction", "all_failed"])
+def test_no_trustworthy_reconstruction_gives_no_model(capture, tmp_path, case):
+    if case == "contradiction":  # independent methods disagree, neither is confirmed
+        recons = {"colmap": FakeRecon("colmap", 0.5), "vggt": FakeRecon("vggt", 0.0)}
+    else:
+        recons = {"colmap": FakeRecon("colmap", fail=True), "vggt": FakeRecon("vggt", fail=True)}
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt")),
+                       reconstructors=recons)
+    assert res.status == "no_reconstruction" and res.exit_code == 3
+    assert "ask for more captures" in res.message
+    assert res.model_path is None and not (tmp_path / "model.glb").exists()
+    assert "ask for more captures" in (tmp_path / "report.md").read_text(encoding="utf-8")
+
+
+def test_without_the_mat_the_scale_is_reported_unknown(capture, tmp_path):
+    recons = {"colmap": FakeRecon("colmap", 0.002), "vggt": FakeRecon("vggt", 0.01)}
+    res = run_pipeline(capture, tmp_path,
+                       PipelineSettings(methods=("colmap", "vggt"), mat="none"),
+                       reconstructors=recons)
+    assert res.status == "ok"
+    _, _, src, extras = load_point_cloud_glb(Path(res.model_path))
+    assert extras["units"] == "unknown" and set(src) == {"observed"}
+    assert "Scale unknown" in (tmp_path / "report.md").read_text(encoding="utf-8")
+    # nothing is cropped without the mat: mat plane (2000) and wall (500) points stay
+    assert res.report["stages"]["model"]["points"] > 2500 + 1000
+
+
+def test_unreadable_capture_is_an_input_error(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    res = run_pipeline(empty, tmp_path / "out", reconstructors={})
+    assert res.status == "input_error" and res.exit_code == 2
+    assert (tmp_path / "out" / "report.md").is_file()

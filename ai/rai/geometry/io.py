@@ -55,3 +55,105 @@ def load_glb(path: Path) -> trimesh.Trimesh:
         raise ValueError(f"{path}: not a triangle mesh")
     mesh.vertices = yup_to_zup(np.asarray(mesh.vertices))
     return mesh
+
+
+# ------------------------------------------------------------------ point clouds (POINTS GLB)
+# Per-point provenance (CLAUDE.md rule 2) travels in the file as the application-specific vertex
+# attribute ``_SOURCE`` (glTF 2.0 allows attributes prefixed with ``_``; unsigned byte per point);
+# the code -> label legend is stored in ``asset.extras.source_labels``.
+SOURCE_LABELS = ("observed", "predicted", "user_edited")
+_GLB_MAGIC, _CHUNK_JSON, _CHUNK_BIN = 0x46546C67, 0x4E4F534A, 0x004E4942
+
+
+def _pad4(b: bytes, fill: bytes) -> bytes:
+    return b + fill * ((4 - len(b) % 4) % 4)
+
+
+def save_point_cloud_glb(path: Path, points: np.ndarray, colors: np.ndarray | None,
+                         source: np.ndarray | str, extras: dict | None = None) -> None:
+    """Write points given in the internal Z-up frame as a Y-up glTF POINTS primitive.
+
+    ``colors``: (n, 3) uint8 RGB or None. ``source``: one label for all points, or (n,) labels.
+    ``extras`` (JSON-serialisable) is stored in ``asset.extras`` with the source legend."""
+    import json
+    import struct
+
+    pts = np.ascontiguousarray(zup_to_yup(np.asarray(points, np.float64)), dtype=np.float32)
+    n = len(pts)
+    if n == 0:
+        raise ValueError("no points to write")
+    labels = np.full(n, source, dtype=object) if isinstance(source, str) else np.asarray(source)
+    if len(labels) != n:
+        raise ValueError("source labels and points differ in length")
+    unknown = set(labels.tolist()) - set(SOURCE_LABELS)
+    if unknown:
+        raise ValueError(f"unknown source label(s) {sorted(unknown)}; use {SOURCE_LABELS}")
+    codes = np.array([SOURCE_LABELS.index(s) for s in labels.tolist()], np.uint8)
+    blobs = [pts.tobytes()]
+    attrs = {"POSITION": 0}
+    accessors: list[dict] = [{"bufferView": 0, "componentType": 5126, "count": n, "type": "VEC3",
+                              "min": pts.min(0).tolist(), "max": pts.max(0).tolist()}]
+    if colors is not None:
+        c = np.asarray(colors)
+        if c.shape != (n, 3):
+            raise ValueError("colors must be (n, 3) uint8")
+        rgba = np.concatenate([c.astype(np.uint8), np.full((n, 1), 255, np.uint8)], axis=1)
+        attrs["COLOR_0"] = len(accessors)
+        accessors.append({"bufferView": len(blobs), "componentType": 5121, "normalized": True,
+                          "count": n, "type": "VEC4"})
+        blobs.append(rgba.tobytes())
+    attrs["_SOURCE"] = len(accessors)
+    accessors.append({"bufferView": len(blobs), "componentType": 5121, "count": n,
+                      "type": "SCALAR"})
+    blobs.append(codes.tobytes())
+    views, binary = [], b""
+    for b in blobs:
+        views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(b)})
+        binary += _pad4(b, b"\0")
+    gltf = {
+        "asset": {"version": "2.0", "generator": "reconstruct-ai rai.geometry.io",
+                  "extras": {**(extras or {}), "source_labels": list(SOURCE_LABELS),
+                             "source_attribute": "_SOURCE"}},
+        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": attrs, "mode": 0}]}],
+        "accessors": accessors, "bufferViews": views,
+        "buffers": [{"byteLength": len(binary)}],
+    }
+    js = _pad4(json.dumps(gltf, separators=(",", ":")).encode("utf-8"), b" ")
+    total = 12 + 8 + len(js) + 8 + len(binary)
+    out = struct.pack("<III", _GLB_MAGIC, 2, total) + struct.pack("<II", len(js), _CHUNK_JSON) \
+        + js + struct.pack("<II", len(binary), _CHUNK_BIN) + binary
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_bytes(out)
+
+
+def load_point_cloud_glb(path: Path) -> tuple[np.ndarray, np.ndarray | None, np.ndarray, dict]:
+    """Read a file written by :func:`save_point_cloud_glb`: (points Z-up, colors RGB uint8 or
+    None, source labels (n,) str, asset extras)."""
+    import json
+    import struct
+
+    data = Path(path).read_bytes()
+    magic, _version, _total = struct.unpack("<III", data[:12])
+    if magic != _GLB_MAGIC:
+        raise ValueError(f"{path}: not a GLB file")
+    jlen = struct.unpack("<I", data[12:16])[0]
+    gltf = json.loads(data[20:20 + jlen])
+    binary = data[20 + jlen + 8:]
+    prim = gltf["meshes"][0]["primitives"][0]
+    if prim.get("mode") != 0:
+        raise ValueError(f"{path}: not a point cloud (mode {prim.get('mode')})")
+
+    def read(i: int, dtype: type, width: int) -> np.ndarray:
+        acc = gltf["accessors"][i]
+        view = gltf["bufferViews"][acc["bufferView"]]
+        raw = binary[view["byteOffset"]:view["byteOffset"] + view["byteLength"]]
+        return np.frombuffer(raw, dtype=dtype).reshape(acc["count"], width)
+
+    attrs = prim["attributes"]
+    pts = yup_to_zup(read(attrs["POSITION"], np.float32, 3).astype(np.float64))
+    colors = read(attrs["COLOR_0"], np.uint8, 4)[:, :3].copy() if "COLOR_0" in attrs else None
+    extras = gltf["asset"].get("extras", {})
+    legend = extras.get("source_labels", list(SOURCE_LABELS))
+    codes = read(attrs["_SOURCE"], np.uint8, 1)[:, 0]
+    return pts, colors, np.array([legend[c] for c in codes]), extras
