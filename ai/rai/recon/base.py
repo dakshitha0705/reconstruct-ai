@@ -92,6 +92,15 @@ def read_points(path: Path) -> np.ndarray:
     return np.asarray(o3d.io.read_point_cloud(str(path)).points)
 
 
+def read_points_colors(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
+    """Points and RGB colours (uint8, or None if the file has none)."""
+    pcd = o3d.io.read_point_cloud(str(path))
+    pts = np.asarray(pcd.points)
+    if not pcd.has_colors():
+        return pts, None
+    return pts, np.clip(np.round(np.asarray(pcd.colors) * 255), 0, 255).astype(np.uint8)
+
+
 class GpuMemoryMonitor:
     """Polls device-wide used GPU memory via nvidia-smi; reports peak minus the baseline.
 

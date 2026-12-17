@@ -166,7 +166,7 @@ def run(cfg: Config, methods: dict[str, tuple[Reconstructor, bool]],
         paths = [p for p in paths if p.parent.name in set(objects)]
     ran = {p.parent.name for p in paths}
     kept: list[dict[str, object]] = (
-        [r for r in read_rows(out_csv) if r["object"] not in ran] if out_csv.is_file() else [])
+        keep_rows(read_rows(out_csv), ran, set(methods)) if out_csv.is_file() else [])
     for r in kept:  # rows from before the footprint columns existed
         if not r.get("footprint_x_mm") and (root / str(r["object"]) / "gt_on_mat.ply").is_file():
             r.update(footprint(root / str(r["object"]) / "gt_on_mat.ply"))
@@ -205,6 +205,12 @@ def footprint(gt_on_mat: Path) -> dict[str, float]:
     v = np.asarray(trimesh.load(gt_on_mat, process=False).vertices)
     e = (v.max(0) - v.min(0)) * 1000
     return {"footprint_x_mm": round(float(e[0]), 1), "footprint_y_mm": round(float(e[1]), 1)}
+
+
+def keep_rows(existing: list[dict[str, object]], objects: set[str], methods: set[str]
+              ) -> list[dict[str, object]]:
+    """Rows a rerun keeps: it replaces only its own (object, method) pairs."""
+    return [r for r in existing if r["object"] not in objects or r["method"] not in methods]
 
 
 def merge_rows(kept: list[dict[str, object]], new: list[dict[str, object]]
