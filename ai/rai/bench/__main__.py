@@ -21,12 +21,33 @@ from rai.recon import get_reconstructor
 
 REPO = Path(__file__).resolve().parents[3]
 
-LIMITATIONS = [
+SYNTHETIC_LIMITATIONS = [
     "Inputs are synthetic renders of GSO meshes (perfect pinhole, no blur/noise/exposure "
     "changes, black background, simple headlight shading). Real phone captures will be harder; "
-    "T003 reruns this on real images (OmniObject3D).",
+    "T003 reruns this on real images (DTU, Stanford-ORB).",
     "Both methods receive the ground-truth object masks (COLMAP: feature extraction only; "
     "VGGT: point filtering). In the product, masks come from a segmentation model.",
+]
+DATASET_LIMITATIONS = {
+    "dtu": [
+        "Real images (DTU MVS 2014, 1600x1200, rectified, all lights on), no masks: methods "
+        "reconstruct the whole visible scene; the official metric restricts it to the "
+        "observation mask. Licence: citeware, commercial terms not stated (benchmark use only).",
+        "Generic accuracy/completeness/F-score columns compare against ALL structured-light "
+        "reference points, including table and background regions outside the object, so "
+        "completeness there is pessimistic; the DTU official table is the primary DTU metric.",
+        "DTU numbers in the literature use known cameras (MVS) or 49 views with known "
+        "intrinsics; here no poses or intrinsics are given, so they are not directly comparable.",
+    ],
+    "stanford-orb": [
+        "Real captures (Stanford-ORB LDR, training views only, resized from 2048 to 1024 px) "
+        "with the dataset's object masks. Licence MIT.",
+        "Metric scale of the dataset's poses and meshes is unknown (normalised world); distance "
+        "columns are in 10^-3 dataset units and only the % of GT diagonal is comparable across "
+        "datasets.",
+    ],
+}
+LIMITATIONS = [
     "Poses and intrinsics are NOT given to either method. Alignment to ground truth uses a "
     "Sim(3) fit on camera centres, so absolute metric scale is not evaluated here.",
     "VGGT runs on at most as many frames as fit in this GPU's free memory; the cap is recorded "
@@ -45,11 +66,20 @@ LIMITATIONS = [
     "--colmap-dense-refs evenly spaced registered frames, each matched against any registered "
     "frame (keyframe MVS, as for video). With <= that many views every frame is a reference, "
     "as in T002.",
+    "COLMAP with object masks: masks restrict features, and fused points are kept only where most "
+    "of COLMAP's own cameras that see them place them inside the mask (as VGGT's depth is masked "
+    "per pixel). Runs before 2026-12-17 13:00 IST (GSO) predate this filter.",
+    "COLMAP is not deterministic across runs on GPU (SfM registration can differ between reruns); "
+    "one run per configuration.",
     "VGGT+BA: SIFT tracks are triangulated and bundle-adjusted only on VGGT's frames; points "
     "are VGGT depth re-posed with the refined cameras (not COLMAP dense stereo).",
 ]
 
 RIG_NOTES = {
+    "dtu": "DTU MVS 2014: 15 scans (the IDR/NeuS selection), 49 standard camera positions on a "
+           "robot arm, 1600x1200. Subsets are evenly spaced over the position index.",
+    "stanford-orb": "Stanford-ORB: one scene per object (14 objects), ~60 handheld training "
+                    "views per scene with masks, 1024x1024 after resizing.",
     "gso": "Render rig (sparse orbit): 3 elevation rings (0/30/60 deg) x 12 azimuths, 512x512, "
            "FOV 40 deg; 36 views are 30 degrees apart in azimuth (12 views: 90, 8 views: 45-90).",
     "gso-video": "Render rig (video-like): 3 height rings (10/30/50 deg) x 72 azimuths = 216 "
@@ -139,7 +169,11 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = read_csv(csv_path)
     setup = []
-    if not args.from_csv:
+    if args.from_csv:
+        setup.append("Report regenerated from the results CSV of an earlier run; per-run settings "
+                     "(e.g. VGGT frames_used, COLMAP dense references) are in each run's "
+                     "result.json, and the run commit is in the run's original report")
+    else:
         setup.append(f"vggt/vggt_ba frames: {args.vggt_frames} (capped by free VRAM)")
         setup.append(f"COLMAP dense reference frames: at most {args.colmap_dense_refs or 'all'}")
     try:
@@ -153,7 +187,9 @@ def main(argv: list[str] | None = None) -> int:
         "date": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         "command": command, "commit": git_commit(REPO), "csv": str(csv_path),
         "env": environment(), "setup": setup,
-        "limitations": [RIG_NOTES.get(args.dataset, f"dataset {args.dataset}")] + LIMITATIONS,
+        "limitations": [RIG_NOTES.get(args.dataset, f"dataset {args.dataset}")]
+        + DATASET_LIMITATIONS.get(args.dataset, SYNTHETIC_LIMITATIONS) + LIMITATIONS,
+        "units": dataset_units(cfg, args.dataset),
     }
     md = summary_markdown(rows, meta)
     (csv_path.parent / "summary.md").write_text(md, encoding="utf-8")
@@ -162,6 +198,14 @@ def main(argv: list[str] | None = None) -> int:
         args.report.write_text(md, encoding="utf-8")
     print(md)
     return 0
+
+
+def dataset_units(cfg, dataset: str) -> str:  # noqa: ANN001
+    from rai.data.record import Record
+
+    for rp in sorted(cfg.processed_dir(dataset).glob("*/record.json"))[:1]:
+        return Record.load(rp).units
+    return "m"
 
 
 def ensemble_main(args: argparse.Namespace, argv: list[str] | None) -> int:

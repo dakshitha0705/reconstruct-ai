@@ -150,3 +150,32 @@ class Timer:
 
     def __exit__(self, *exc: object) -> None:
         self.elapsed = time.perf_counter() - self.t0
+
+
+def mask_vote(points: np.ndarray, cameras: dict[int, dict], masks: list[Path],
+              min_inside: float = 0.5) -> np.ndarray:
+    """Keep points that project inside the object mask in at least ``min_inside`` of the
+    method's own cameras that see them (projection inside the image). Points no camera
+    sees are dropped. ``cameras``: input image index -> {"K", "T_world_cam"} (OpenCV axes,
+    camera-to-world, pixel centres at +0.5). Lens distortion is ignored.
+    """
+    from PIL import Image
+
+    pts = np.asarray(points, np.float64)
+    seen = np.zeros(len(pts), np.int32)
+    inside = np.zeros(len(pts), np.int32)
+    for idx, cam in cameras.items():
+        with Image.open(masks[idx]) as m:
+            mask = np.asarray(m.convert("L")) > 127
+        K, T = np.asarray(cam["K"], float), np.asarray(cam["T_world_cam"], float)
+        pc = (pts - T[:3, 3]) @ T[:3, :3]  # world -> camera: R^T (p - c)
+        z = pc[:, 2]
+        front = z > 1e-9
+        uv = (pc[front] @ K.T)[:, :2] / z[front, None]
+        col, row = np.floor(uv[:, 0]).astype(np.int64), np.floor(uv[:, 1]).astype(np.int64)
+        h, w = mask.shape
+        ok = (col >= 0) & (col < w) & (row >= 0) & (row < h)
+        fi = np.flatnonzero(front)[ok]
+        seen[fi] += 1
+        inside[fi] += mask[row[ok], col[ok]]
+    return (seen > 0) & (inside >= min_inside * seen)

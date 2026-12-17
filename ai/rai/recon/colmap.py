@@ -2,7 +2,8 @@
 
 Binary from ``RAI_COLMAP_BIN`` (official Windows CUDA build). Object masks, when given,
 restrict feature extraction (COLMAP ``ImageReader.mask_path``); stereo and fusion run
-on the full undistorted images.
+on the full undistorted images; the fused points are then kept only where they fall inside
+the masks of most of COLMAP's own cameras that see them (``mask_vote``).
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from rai.recon.base import (
     ReconOutput,
     Reconstructor,
     Timer,
+    mask_vote,
     read_points,
     write_points,
 )
@@ -317,6 +319,15 @@ class ColmapReconstructor(Reconstructor):
         if len(pts) == 0:
             out.reason = "dense fusion produced no points"
             return self._finish(out, gpu, work, timer)
+        if inp.masks and out.cameras:
+            # Masks only restrict features; stereo/fusion also reconstruct the background.
+            # Same object-only output as VGGT (whose depth is masked per pixel).
+            keep = mask_vote(pts, out.cameras, inp.masks)
+            out.notes["mask_vote_removed"] = int((~keep).sum())
+            pts = pts[keep]
+            if len(pts) == 0:
+                out.reason = "no fused point lies inside the object masks"
+                return self._finish(out, gpu, work, timer)
         points_path = work / "points.ply"
         write_points(points_path, pts)
         out.points_path = str(points_path)

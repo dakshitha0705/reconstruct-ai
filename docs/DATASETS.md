@@ -7,7 +7,9 @@ and recorded in `RAI_DATA_ROOT/registry.json`. Nothing here is assumed.
 | Dataset | Role | Tier |
 |---|---|---|
 | Google Scanned Objects (GSO) | Clean ground-truth meshes; synthetic captures + synthetic damage | 1 |
-| OmniObject3D (subset) | Main reconstruction benchmark: real multi-view images + meshes | 1 |
+| DTU MVS 2014 (15 scans) | Real-image reconstruction benchmark, structured-light GT points, official metric (citeware) | 1 |
+| Stanford-ORB (14 objects, 1 scene each) | Real handheld captures + masks + scanned meshes (MIT; scale unknown) | 1 |
+| OmniObject3D (subset) | **Blocked: no access** (OpenXLab unavailable from India; Drive mirror over quota) | — |
 | Fantastic Breaks | Real broken objects with restorations: real-damage test set | 1 |
 | ShapeNet (subset) | Shape-completion benchmark comparable with PoinTr papers | 1 |
 | SkullBreak / SkullFix | Medical pack: cranial implant completion | 1 (small) |

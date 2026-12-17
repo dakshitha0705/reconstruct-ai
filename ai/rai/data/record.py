@@ -27,7 +27,8 @@ import numpy as np
 SCHEMA_VERSION = 2
 FRAMES = {"z_up_m"}
 DEPTH_UNITS_PER_M = 1000  # depth PNG stores millimetres
-UNITS = {"m"}
+# "normalized": a dataset-specific unit of unknown metric size (record has scale_known=False)
+UNITS = {"m", "normalized"}
 SPLITS = {"train", "val", "test"}
 DAMAGE_TYPES = {"missing_region", "fracture", "chip"}
 DAMAGE_SOURCES = {"synthetic", "real"}
