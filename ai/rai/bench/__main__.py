@@ -116,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="only rebuild the report from the existing --out CSV")
     ms = sub.add_parser("mat", help="T005: metric scale from the ChArUco mat (GSO on the mat)")
     ms.add_argument("--objects", default="all")
+    ms.add_argument("--paper", choices=["A4", "A3"], default="A4", help="which mat the scenes use")
     ms.add_argument("--methods", default="colmap,vggt")
     ms.add_argument("--out", type=Path, required=True, help="results CSV")
     ms.add_argument("--report", type=Path, help="also write a markdown report")
@@ -126,12 +127,33 @@ def main(argv: list[str] | None = None) -> int:
                     help="benchmark results to evaluate, e.g. gso=D:/.../results.csv")
     en.add_argument("--agree-rel", type=float, default=0.10)
     en.add_argument("--report", type=Path)
+    mv = sub.add_parser("mat-video", help="T006b: render a GSO object on the mat as an MP4")
+    mv.add_argument("--object", required=True)
+    mv.add_argument("--paper", choices=["A4", "A3"], default="A4")
+    mv.add_argument("--frames", type=int, default=240)
+    mv.add_argument("--out", type=Path, required=True, help="output folder")
+    pc = sub.add_parser("pipeline-check", help="T006b: pipeline model.glb vs. mat-video GT")
+    pc.add_argument("--model", type=Path, required=True)
+    pc.add_argument("--gt", type=Path, required=True)
     dd = sub.add_parser("dtu-diag", help="T006a: decompose DTU official scores of finished runs")
     dd.add_argument("--methods", default="vggt,vggt_ba,colmap")
     dd.add_argument("--views", default="49")
     dd.add_argument("--scans", default="all")
     dd.add_argument("--out", type=Path, required=True, help="results CSV")
     args = p.parse_args(argv)
+    if args.cmd == "mat-video":
+        from rai.bench.mat_video import render_mat_video
+
+        obj = load_config().processed_dir("gso") / args.object
+        print(render_mat_video(obj, args.out, args.paper, args.frames))
+        return 0
+    if args.cmd == "pipeline-check":
+        import json as _json
+
+        from rai.bench.mat_video import compare_to_gt
+
+        print(_json.dumps(compare_to_gt(args.model, args.gt), indent=1))
+        return 0
     if args.cmd == "dtu-diag":
         from rai.bench.dtu_diag import run as dtu_diag_run
 
@@ -271,14 +293,15 @@ def mat_main(args: argparse.Namespace, argv: list[str] | None = None) -> int:
         methods[name] = (m, name != "colmap")
     if not args.from_csv:
         objects = None if args.objects == "all" else args.objects.split(",")
-        rows = run(cfg, methods, objects, args.out)
+        rows = run(cfg, methods, objects, args.out, paper=args.paper)
         print(f"{len(rows)} rows -> {args.out}")
     if args.report:
         from rai.bench.mat_scale import read_rows, summary_markdown
         from rai.calibration.board import load_board
 
         meta = {
-            "title": "Metric scale from the ChArUco mat (T005): GSO objects rendered on the A4 mat",
+            "title": "Metric scale from the ChArUco mat: GSO objects rendered on the "
+                     f"{args.paper} mat",
             "date": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
             "command": "python -m rai.bench " + " ".join(
                 shlex.quote(a) for a in (argv or sys.argv[1:])),
@@ -290,12 +313,13 @@ def mat_main(args: argparse.Namespace, argv: list[str] | None = None) -> int:
             "limitations": [
                 "Synthetic renders of a perfectly flat, perfectly printed mat; real prints have "
                 "printer scaling error and paper curl, so real scale error will be larger.",
-                "An object whose footprint covers the A4 board hides the mat; the method then "
-                "fails (recorded), it does not guess a scale. Larger objects need a larger mat.",
+                f"An object whose footprint covers the {args.paper} board hides the mat; the "
+                "method then fails (recorded), it does not guess a scale. Objects over about "
+                "25 cm need the A3 mat.",
                 "20 objects, one run each; COLMAP is not deterministic across runs on GPU.",
             ],
         }
-        md = summary_markdown(read_rows(args.out), meta, load_board())
+        md = summary_markdown(read_rows(args.out), meta, load_board(args.paper))
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(md, encoding="utf-8")
         print(md)

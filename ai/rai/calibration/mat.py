@@ -48,6 +48,23 @@ def detect(image: np.ndarray, board: BoardConfig) -> Detection | None:
                      n_markers=0 if mi is None else len(mi))
 
 
+def select_board(images: Sequence[np.ndarray], boards: Sequence[BoardConfig]
+                 ) -> tuple[BoardConfig, list[Detection | None]]:
+    """Which mat is in the images: the board whose detector finds the most corners over all
+    images (ties: the first board). Mats have disjoint marker ids, so a board's detector does not
+    read another mat. Returns the board and its per-image detections (all None if no mat)."""
+    if not boards:
+        raise ValueError("no boards to choose from")
+    best: tuple[int, BoardConfig, list[Detection | None]] | None = None
+    for b in boards:
+        dets = [detect(im, b) for im in images]
+        n = sum(len(d.ids) for d in dets if d is not None)
+        if best is None or n > best[0]:
+            best = (n, b, dets)
+    assert best is not None
+    return best[1], best[2]
+
+
 def triangulate(observations: Sequence[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
     """Linear (DLT) triangulation of one point from >= 2 views: [(3x4 projection P, (u, v))]."""
     A = []

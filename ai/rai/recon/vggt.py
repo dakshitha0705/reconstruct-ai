@@ -45,6 +45,7 @@ TARGET_SIZE = 518
 ACT_BASE_BYTES = 2357 * 1024**2
 ACT_PER_FRAME_BYTES = int(47.75 * 1024**2)
 VRAM_SAFETY = 0.95  # keep allocations below free memory (avoid Windows sysmem fallback)
+MIN_RETRY_FRAMES = 8  # on out-of-memory, retry with 25 % fewer frames down to this many
 
 
 def frame_cap(free_bytes: int) -> int:
@@ -223,6 +224,24 @@ class VggtReconstructor(Reconstructor):
         self._model = VggtReconstructor._shared = model
         return model
 
+    def _infer(self, model, inp: ReconInput, used: list[int]):  # noqa: ANN202
+        """One forward pass on the frames ``used``: (images, pose_enc, depth, depth_conf)."""
+        import torch
+        from vggt.utils.load_fn import load_and_preprocess_images
+
+        images = load_and_preprocess_images([str(inp.images[i]) for i in used])
+        images = images.to("cuda")[None]
+        with torch.no_grad():
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                tokens, ps_idx = model.aggregator(images)
+            tokens = _FloatTokens(tokens)
+            with torch.autocast("cuda", enabled=False):
+                pose_enc = model.camera_head(tokens)[-1]
+                depth, depth_conf = model.depth_head(tokens, images=images,
+                                                     patch_start_idx=ps_idx)
+            del tokens
+        return images, pose_enc, depth, depth_conf
+
     def predict(self, inp: ReconInput, out: ReconOutput) -> VggtPrediction | None:
         """Run VGGT on (a VRAM-capped subset of) the inputs. Fills timing/VRAM notes in
         ``out``; on failure sets ``out.reason`` and returns None."""
@@ -231,7 +250,6 @@ class VggtReconstructor(Reconstructor):
             out.reason = why
             return None
         import torch
-        from vggt.utils.load_fn import load_and_preprocess_images
         from vggt.utils.pose_enc import pose_encoding_to_extri_intri
 
         torch.manual_seed(inp.seed)
@@ -249,24 +267,29 @@ class VggtReconstructor(Reconstructor):
                     cap = min(cap, self.max_frames)
                 if cap < 2:
                     raise RuntimeError(f"not enough free VRAM ({free / 2**30:.2f} GB free)")
-                used = even_subset(len(inp.images), cap)
+                attempts = []
+                while True:
+                    used = even_subset(len(inp.images), cap)
+                    try:
+                        images, pose_enc, depth, depth_conf = self._infer(model, inp, used)
+                        break
+                    except torch.cuda.OutOfMemoryError:
+                        # the allocator is still usable: retry with fewer frames
+                        attempts.append(cap)
+                        torch.cuda.empty_cache()
+                        cap = int(cap * 0.75)
+                        if cap < MIN_RETRY_FRAMES:
+                            raise
+                        log.warning("vggt: out of memory at %d frames, retrying with %d",
+                                    attempts[-1], cap)
                 out.notes.update(frames_used=len(used), frame_cap=cap,
                                  free_vram_gb=round(free / 2**30, 2),
                                  total_vram_gb=round(total / 2**30, 2))
+                if attempts:
+                    out.notes["oom_retries_from"] = attempts
                 if len(used) < len(inp.images):
                     log.info("vggt: VRAM cap %d frames (free %.2f GB); using %d of %d",
                              cap, free / 2**30, len(used), len(inp.images))
-                images = load_and_preprocess_images([str(inp.images[i]) for i in used])
-                images = images.to("cuda")[None]
-                with torch.no_grad():
-                    with torch.autocast("cuda", dtype=torch.bfloat16):
-                        tokens, ps_idx = model.aggregator(images)
-                    tokens = _FloatTokens(tokens)
-                    with torch.autocast("cuda", enabled=False):
-                        pose_enc = model.camera_head(tokens)[-1]
-                        depth, depth_conf = model.depth_head(tokens, images=images,
-                                                             patch_start_idx=ps_idx)
-                    del tokens
                 extr, intr = pose_encoding_to_extri_intri(pose_enc, images.shape[-2:])
                 with Image.open(inp.images[used[0]]) as im0:
                     orig_size = im0.size
