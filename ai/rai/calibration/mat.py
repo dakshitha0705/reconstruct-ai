@@ -23,6 +23,9 @@ MIN_VIEWS_PER_CORNER = 2
 # itself is hidden; those observations are off by pixels. They are removed per view (reprojection
 # error after triangulation) and per corner (residual after the similarity fit).
 MAX_REPROJ_PX = 2.0
+# A fit whose corner RMS exceeds this fraction of a square has matched corners to the wrong
+# board positions (or the reconstruction is not rigid); its scale cannot be trusted.
+MAX_RMS_SQUARES = 0.25
 MIN_OUTLIER_MM = 1.0
 
 
@@ -157,7 +160,12 @@ def align_to_mat(board: BoardConfig, detections: Sequence[Detection | None],
         res = np.linalg.norm(sim.apply(recon) - corners[ids], axis=1) * 1e3
     else:
         rejected = []
-    return MatAlignment(sim3=sim, rms_mm=float(np.sqrt((res**2).mean())), max_mm=float(res.max()),
+    rms = float(np.sqrt((res**2).mean()))
+    if rms > MAX_RMS_SQUARES * board.square_length_mm:
+        raise MatNotFoundError(
+            f"mat fit RMS {rms:.1f} mm > {MAX_RMS_SQUARES:g} x square "
+            f"({board.square_length_mm:g} mm): corners do not fit the board; scale not trusted")
+    return MatAlignment(sim3=sim, rms_mm=rms, max_mm=float(res.max()),
                         n_corners=len(ids), n_images=n_images,
                         per_corner_views={c: len(usable[c]) for c in ids},
                         rejected_observations=rejected_obs, rejected_corners=rejected)
