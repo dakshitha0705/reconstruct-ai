@@ -2,43 +2,32 @@
 
 ## Needs you
 _(Claude Code writes questions here. Empty = nothing blocking.)_
-1. **GitHub CLI is still not logged in on this machine (blocks every PR/merge).** On 2026-12-16
-   `"C:\Program Files\GitHub CLI\gh.exe" auth status` (the only `gh` on PATH) reports "not logged
-   into any GitHub hosts"; there is no `%APPDATA%\GitHub CLI\hosts.yml`, no `GH_TOKEN`, and WSL has no
-   `gh`. The login you did may have gone to another Windows account or another machine. Please run
-   `gh auth login` in a terminal on this laptop as this user, then `gh auth status`.
-   Branches waiting, in merge order (each stacked on the previous and merged forward, so each PR
-   shows only its own task once the previous one is in `main`):
-   `t002-recon-benchmark` (contains T001 + your docs) → `t002b-video-rig` → `t004-frame-selection`
-   → `t005-charuco-mat` → `t006-ensemble-scorer` → `t003-real-benchmarks`. Then close
-   `t001-dataset-layer` (contained in T002).
-2. *(no action)* **OmniObject3D: blocked: no access.** OpenXLab does not work from India (your
+1. *(no action)* **OmniObject3D: blocked: no access.** OpenXLab does not work from India (your
    message, 2026-12-16) and the Drive mirror is over quota. Dropped for now; T003 now uses DTU MVS
    and Stanford-ORB instead (no accounts).
-3. **Free 600 MB on C: (optional).** The Hugging Face cache was copied to
+2. **Free 600 MB on C: (optional).** The Hugging Face cache was copied to
    `D:\reconstruct-data\cache\huggingface` and `HF_HOME` now points there; the old copy at
    `C:\Users\Dakshitha\.cache\huggingface` is redundant. Claude's safety check would not let it delete
    a folder in your home directory; delete it yourself if you like. (pip cache was moved fully.)
-4. *(optional)* **NVIDIA driver update to R580+** would allow COLMAP 4.x (built with CUDA 13.2).
+3. *(optional)* **NVIDIA driver update to R580+** would allow COLMAP 4.x (built with CUDA 13.2).
    Driver is still 560.94 (checked 2026-12-16), so COLMAP stays at 3.12.6.
-5. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
+4. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
    Hugging Face (account). The benchmark uses the non-commercial VGGT-1B (allowed for development).
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: `8e8a2fd` (plan only). Nothing merged yet (see Needs you 1).
+- `main`: T001–T006 merged on 2026-12-17 via PRs #1–#6 (squash; T001 was contained in #1, its branch deleted). `ruff` clean, 143 tests pass on `main`.
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: is nearly full
   (page file grows to ~13 GB), so heavy jobs run one at a time and temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- All tasks T001–T006 (with T003 = DTU + Stanford-ORB) are done on branches and pushed; nothing
-  is in `main` until the PRs can be opened (Needs you 1). Next by roadmap order once merged: T007.
+- Next by roadmap order: T007 (synthetic damage generator).
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
 ## Done
 | Task | Summary | Evidence |
 |---|---|---|
-| T001 | Dataset layer, GSO adapter (20 objects, 36 views), validate CLI, budget guard | 56 tests; validate 0 errors; 406 MB (branch `t001-dataset-layer`, `74cbe42`, not merged) |
+| T001 | Dataset layer, GSO adapter (20 objects, 36 views), validate CLI, budget guard | 56 tests; validate 0 errors; 406 MB (merged in #1) |
 | T002 | GLB Y-up I/O, depth PNGs, credits, split=test; COLMAP + VGGT behind `rai.recon`; `rai.eval` metrics; `rai.bench` runner | 81 tests (+2 gpu/network); [benchmark report](experiments/2026-12-15-recon-gso-baseline.md): VGGT 60/60 runs ok, Chamfer median 4.64 / 6.04 / 5.45 mm at 36 / 12 / 8 views; COLMAP 11/20, 4/20, 1/20 succeed. Peak VRAM 6586 MB (VGGT). Data root 6.2 GB |
 | T002b | Dense video-like rig (216 frames: 3 rings × 72 azimuths, 5° steps); VGGT+BA (VGGT poses refined by COLMAP bundle adjustment) as third method; bad-pose runs (cam RMSE > 0.25 × rig scale) reported separately from the medians | [video-rig report](experiments/2026-12-16-recon-gso-video-rig.md), Chamfer median of good runs: COLMAP 3.37 mm (18 good / 2 bad pose / 0 failed at 216 frames), VGGT 7.58 mm (19/1/0), VGGT+BA 7.15 mm (16/3/1); [sparse-rig rerun](experiments/2026-12-16-recon-gso-sparse-rig.md) |
 | T004 | Frame selection (blur, exposure, duplicates, coverage) for video | [report](experiments/2026-12-17-frame-selection.md): 876 of 5220 degraded frames selected, 0 degraded and 0 repeats selected. COLMAP on selected frames 13 good / 4 bad / 3 failed (28.0 cameras registered on average) vs. the same number of evenly spaced frames 9 / 4 / 7 (18.1); paired over 9 objects good in both: selected wins 6, median −0.36 mm |
@@ -50,7 +39,10 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - Depth maps are saved (16-bit PNG, mm) — user approved.
 - Dataset credits stored per record; shown in app later (Credits screen + sample objects).
 - All GSO records `split: test` until dedup exists (no training yet).
-- T002: T001 was unmerged and `gh` unauthenticated, so T002 is stacked on the T001 branch.
+- T002: T001 was unmerged and `gh` unauthenticated, so T002–T006 were stacked and merged forward.
+  Once `gh` worked, each PR was squash-merged in order; before the next PR, `main` was merged into
+  the next branch (no rebase/force-push), after checking that `main` equalled the previous branch's
+  head and the next branch contained it, so each PR showed only its own task.
 - T002: COLMAP 3.12.6 instead of latest 4.2.1 (4.x needs CUDA 13 / newer driver).
 - T002: VGGT runs aggregator in bf16, camera/depth heads in fp32 (depth precision), no point/track
   head; frames capped from free VRAM at runtime and recorded per run.
