@@ -5,11 +5,12 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 1. *(no action)* **OmniObject3D: blocked: no access.** OpenXLab does not work from India (your
    message, 2026-12-16) and the Drive mirror is over quota. Dropped for now; T003 now uses DTU MVS
    and Stanford-ORB instead (no accounts).
-2. **C: is full (865 MB free on 2026-12-18).** Tests that write to the system temp folder hit the
-   disk-budget guard, so tests now run with `--basetemp` on D:. Nothing Claude writes is on C:
-   except its scratchpad (~100 MB). The old Hugging Face cache `C:\Users\Dakshitha\.cache\huggingface`
-   (~600 MB, a redundant copy since `HF_HOME` points to D:) is still there; please delete it, and
-   free space on C: if you can (the page file needs room to grow).
+2. **C: is full, and VGGT no longer runs (blocking GPU work).** 559 MB free on C: (2026-12-18
+   05:30, falling). Since then VGGT fails with "CUDA error: out of memory" even on a single object
+   with the GPU idle; the same benchmark ran fine at 04:00. The likely cause is that Windows cannot
+   grow the page file. Please free several GB on C:; one candidate is
+   `C:\Users\Dakshitha\.cache\huggingface` (~600 MB, a redundant copy because `HF_HOME` points to D:).
+   Tests now run with `--basetemp` on D:, so they are not affected.
 3. *(optional)* **NVIDIA driver update to R580+** would allow COLMAP 4.x (built with CUDA 13.2).
    Driver is still 560.94 (checked 2026-12-16), so COLMAP stays at 3.12.6.
 4. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
@@ -21,13 +22,13 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11). `ruff` clean, 169 tests pass.
+- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12). `ruff` clean, 171 tests pass.
 - Driver still 560.94 on 2026-12-18 → COLMAP stays 3.12.6; no COLMAP 4.x DTU rerun.
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: is nearly full
   (page file grows to ~13 GB), so heavy jobs run one at a time and temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next by roadmap order: T005b (small mat-scale sanity fix), then T008 (Fantastic Breaks + ShapeNet adapters, dedup, splits).
+- Next by roadmap order: T008 (Fantastic Breaks + ShapeNet adapters, dedup, splits): licence and size checks and downloads need no GPU; GPU work waits until C: is freed.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
 ## Done
@@ -41,9 +42,10 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T006 | GT-free ensemble scorer: picks a run per object or asks for more captures | [GSO report](experiments/2026-12-17-ensemble-scorer-gso.md): video rig 32 good / 2 bad pose / 6 asked, Chamfer median 3.66 mm (always VGGT 38/2/0, 7.58 mm; always COLMAP 26/6/8, 3.41 mm); sparse rig 43/8/9 vs always VGGT 52/8/0 (worse). [Real-image report](experiments/2026-12-17-ensemble-scorer-real.md): DTU = oracle (0.94 mm official); Stanford-ORB 24 good / 1 bad / 3 asked vs always VGGT 28/0/0 (worse) |
 | T003 | Real-image benchmarks without accounts: DTU MVS 2014 (15 scans, official metric reimplemented) and Stanford-ORB (14 objects, scale unknown → % of GT diagonal); OmniObject3D blocked | [DTU report](experiments/2026-12-17-recon-dtu.md): official overall mean COLMAP 0.95 / 1.40 mm (49 / 12 views), VGGT+BA 1.65 / 2.08, VGGT 2.52 / 2.70; 1 failure in 90 runs. [Stanford-ORB report](experiments/2026-12-17-recon-stanford-orb.md): Chamfer median (% GT diag.) at 48 views COLMAP 1.47 (10 good / 0 / 4 failed), VGGT 3.99 (14/0/0), VGGT+BA 14.6 (7/2/5); at 12 views COLMAP fails 12/14. Data: DTU 3.2 GB raw + 1.8 GB processed, ORB 3.5 GB + 1.0 GB |
 | T006a | DTU gap: our metric vs. the official protocol, step by step | [report](experiments/2026-12-17-dtu-gap.md): no metric bug (GT scored as prediction: acc 0.00 mm, comp ≤ 0.05 mm). Overall mean with camera-centre alignment vs. ICP onto GT: COLMAP 0.95 → 0.74, VGGT 2.52 → 0.88, VGGT+BA 1.65 → 0.95 mm. Alignment explains ~77 % of VGGT's gap; the rest (0.88 vs. paper 0.38) cannot be attributed (paper protocol unspecified). Other benchmarks unchanged (they already use the same alignment) |
-| T005a | A3 ChArUco mat (9 × 12 × 30 mm, ids 100–153), auto-selected vs. A4 | [report](experiments/2026-12-18-mat-scale-a3.md): 19/20 ok for COLMAP and VGGT (A4: 15/20, 14/20); only the toaster (288 × 318 mm footprint) fails. Abs. scale error median COLMAP 0.07 %, VGGT 5.71 %. One COLMAP run accepted with +16.3 % scale (→ T005b) |
+| T005a | A3 ChArUco mat (9 × 12 × 30 mm, ids 100–153), auto-selected vs. A4 | [report](experiments/2026-12-18-mat-scale-a3.md): 19/20 ok for COLMAP and VGGT (A4: 15/20, 14/20); only the toaster (288 × 318 mm footprint) fails. Abs. scale error median COLMAP 0.07 %, VGGT 5.71 %. One COLMAP "+16.3 % scale error" turned out to be a benchmark artefact (T005b: 0.13 %); max now 0.36 % |
 | T006b | `python -m rai.pipeline run <video\|folder>`: frames → COLMAP / VGGT / VGGT+BA → scorer → mat scale → point-cloud GLB (`source = observed`) + report | [report](experiments/2026-12-18-pipeline-videos.md): rendered videos, GT only afterwards: Whey tub (A4) acc. median 0.32 mm, F@2 mm 0.76, extent within 5 mm; TZX shoe (A3) 0.51 mm, F@2 mm 0.67, but leftover background inflates the bounding box |
 | T007 | Synthetic damage generator: chip, rim break, missing region, fracture (manifold3d booleans) + scan gaps, labelled separately (original_state / surface / visibility) | [report](experiments/2026-12-18-damage-synth-gso.md): 100 GSO samples (5 per object), 0 failed, 126 MB, ~5 min. 18/20 meshes watertight after welding; 2 get open cuts (no fracture surface). 240° camera gap → 27–36 % unobserved area, never labelled as damage |
+| T005b | Mat benchmark: robust GT reference scale (`umeyama_robust`, column `cam_outliers`); `--rescore-colmap` re-scores from cached cameras | [A3 report](experiments/2026-12-18-mat-scale-a3.md): Black_Forest +16.30 % → +0.13 % (3 COLMAP cameras ~910 mm off had biased the reference; the mat fit had already rejected them). COLMAP A3 abs. scale error median/p90/max 0.08 / 0.17 / 0.36 %. [A4 report](experiments/2026-12-17-mat-scale.md) summary unchanged. VGGT rows not re-scored (VGGT out of memory, C: full) |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -117,8 +119,12 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   does not depend on VGGT's accuracy (e.g. reprojection error of each method's own tracks).
 - VGGT's DTU official error: 2.52 mm with our camera-centre alignment, 0.88 mm with ICP onto GT,
   paper 0.38 mm. The remaining gap cannot be attributed (T006a).
-- The mat fit can accept a wrong reconstruction: COLMAP on one A3 object gave +16.3 % scale with a
-  fit RMS of 0.06 mm, after rejecting 83 corner observations (others: 0–1). Fix planned as T005b.
+- VGGT fails with "CUDA error: out of memory" since C: filled up (see Needs you). The OOM retry now
+  frees the failed attempt's memory before retrying; not yet verified on the GPU, because the
+  failure is now a driver-level error, not an allocator OOM.
+- `rai.bench.recon` (main reconstruction benchmark) still aligns with a plain fit over all cameras;
+  runs with misplaced cameras are flagged as bad pose and reported separately, so the numbers stay
+  comparable with earlier reports.
 - Pipeline models can keep floating background points above the mat (TZX: box 301 × 392 mm for a
   107 × 293 mm shoe). Needs an outlier filter or segmentation.
 - VGGT can hit CUDA out-of-memory when the GPU or host is busy; it retries with 25 % fewer frames.

@@ -12,6 +12,7 @@ VGGT paper). Frames are capped from free VRAM at runtime; the cap is logged and 
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 from dataclasses import dataclass
@@ -268,18 +269,26 @@ class VggtReconstructor(Reconstructor):
                 if cap < 2:
                     raise RuntimeError(f"not enough free VRAM ({free / 2**30:.2f} GB free)")
                 attempts = []
+                oom = False
                 while True:
                     used = even_subset(len(inp.images), cap)
                     try:
                         images, pose_enc, depth, depth_conf = self._infer(model, inp, used)
                         break
                     except torch.cuda.OutOfMemoryError:
-                        # the allocator is still usable: retry with fewer frames
-                        attempts.append(cap)
+                        oom = True
+                    if oom:
+                        # the allocator is still usable: retry with fewer frames. The cache is
+                        # emptied outside the except block, where the exception (and the
+                        # traceback holding the failed attempt's tensors) is already released.
+                        oom = False
+                        gc.collect()
                         torch.cuda.empty_cache()
+                        attempts.append(cap)
                         cap = int(cap * 0.75)
                         if cap < MIN_RETRY_FRAMES:
-                            raise
+                            raise torch.cuda.OutOfMemoryError(
+                                f"out of memory at {attempts} frames")
                         log.warning("vggt: out of memory at %d frames, retrying with %d",
                                     attempts[-1], cap)
                 out.notes.update(frames_used=len(used), frame_cap=cap,
