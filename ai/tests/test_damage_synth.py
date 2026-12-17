@@ -7,6 +7,7 @@ import pytest
 import trimesh
 
 from rai.damage.synth import DamageSpec, damage, inside, observed_points, save_sample, weld
+from rai.eval.metrics import mesh_distance_fn
 from rai.geometry.io import load_glb
 
 
@@ -39,12 +40,12 @@ def test_physical_damage_removes_volume_and_labels_the_break(kind):
     assert inside(orig, frac).mean() > 0.95
     # faces kept from the original are on the original surface
     kept = np.asarray(dmg.triangles_center)[s.surface == 0]
-    assert trimesh.proximity.closest_point(orig, kept)[1].max() < 1e-6
+    assert mesh_distance_fn(orig)(kept).max() < 1e-6
 
 
 def test_scan_gap_alone_is_not_damage():
     full = damage(cup(), DamageSpec(kind="none", gap_deg=0, seed=1))
-    gap = damage(cup(), DamageSpec(kind="none", gap_deg=120, seed=1))
+    gap = damage(cup(), DamageSpec(kind="none", gap_deg=240, seed=1))
     for s in (full, gap):
         assert s.original_state.sum() == 0 and s.surface.sum() == 0
         assert len(s.damaged.faces) == len(s.original.faces)
