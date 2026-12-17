@@ -2,23 +2,38 @@
 
 ## Needs you
 _(Claude Code writes questions here. Empty = nothing blocking.)_
-1. **GitHub CLI login (blocks the PR → merge step of the loop).** `gh` is installed but not
-   authenticated, so Claude cannot open or merge PRs. Run `gh auth login` once (HTTPS, browser).
-   Until then branches are pushed and PRs must be opened/merged by you.
-2. **Merge order.** T001 (`t001-dataset-layer`) was never merged: `main` is still at `8e8a2fd`.
-   T002 (`t002-recon-benchmark`) is stacked on top of it and contains the T001 commits plus your
-   CLAUDE.md/ROADMAP/PROGRESS/T002 docs. Merging the T002 PR alone brings everything into `main`.
-3. *(optional)* **NVIDIA driver update to R580+** would allow COLMAP 4.x (built with CUDA 13.2).
-   Current driver 560.94 runs COLMAP 3.12.6 fine, so this is not blocking.
-4. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
+1. **GitHub CLI is still not logged in on this machine (blocks every PR/merge).** On 2026-12-16
+   `"C:\Program Files\GitHub CLI\gh.exe" auth status` (the only `gh` on PATH) reports "not logged
+   into any GitHub hosts"; there is no `%APPDATA%\GitHub CLI\hosts.yml`, no `GH_TOKEN`, and WSL has no
+   `gh`. The login you did may have gone to another Windows account or another machine. Please run
+   `gh auth login` in a terminal on this laptop as this user, then `gh auth status`.
+   Branches waiting, in merge order (each stacked on the previous):
+   `t002-recon-benchmark` (contains T001 + your docs) → `t002b-video-rig` → `t004-frame-selection`
+   → `t005-charuco-mat`.
+2. **OmniObject3D download (blocks T003).** The Google Drive mirror still answers "Quota exceeded"
+   for whole files (2026-12-16). The official route is OpenXLab: create an account at
+   https://sso.openxlab.org.cn/login and give Claude an AccessKey/SecretKey via environment variables
+   (e.g. `OPENXLAB_AK` / `OPENXLAB_SK`, not in git). Claude will download only a few small
+   categories (~5 GB, budget-checked). The README also prints a shared AK/SK; Claude did not use it
+   (third-party credential) — tell Claude if you want that instead.
+3. **Free 600 MB on C: (optional).** The Hugging Face cache was copied to
+   `D:\reconstruct-data\cache\huggingface` and `HF_HOME` now points there; the old copy at
+   `C:\Users\Dakshitha\.cache\huggingface` is redundant. Claude's safety check would not let it delete
+   a folder in your home directory; delete it yourself if you like. (pip cache was moved fully.)
+4. *(optional)* **NVIDIA driver update to R580+** would allow COLMAP 4.x (built with CUDA 13.2).
+   Driver is still 560.94 (checked 2026-12-16), so COLMAP stays at 3.12.6.
+5. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
    Hugging Face (account). The benchmark uses the non-commercial VGGT-1B (allowed for development).
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: `8e8a2fd` (plan only). Open branches: `t001-dataset-layer` (pushed),
-  `t002-recon-benchmark` (pushed, stacked on T001; PR not opened because `gh` is not logged in).
-- GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94 (read with `nvidia-smi`).
-- Next: T003 (OmniObject3D subset adapter + rerun benchmark on real images).
+- `main`: `8e8a2fd` (plan only). Nothing merged yet (see Needs you 1).
+- GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: is nearly full
+  (page file grows to ~13 GB), so heavy jobs run one at a time and temp files go to D:.
+- Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
+  `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
+- In progress: GPU queue (video-rig benchmark → T004 COLMAP comparison → T005 mat experiment).
+- Blocked: T003 (OmniObject3D access). Next possible after the queue: T006 ensemble scorer.
 
 ## Done
 | Task | Summary | Evidence |
