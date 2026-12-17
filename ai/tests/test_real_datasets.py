@@ -124,6 +124,18 @@ def test_dtu_official_metric_basics():
     assert s.n_pred < 0.75 * len(dtu_eval.reduce_points(gt))
 
 
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_dtu_vectorised_reduction_equals_the_greedy_loop(seed):
+    rng = np.random.default_rng(seed)
+    # clustered + uniform points: long chains of overlapping neighbourhoods
+    pts = np.concatenate([rng.normal(0, 0.15, (3000, 3)), rng.uniform(-1, 1, (3000, 3)),
+                          np.repeat(rng.uniform(-1, 1, (50, 3)), 4, axis=0)])
+    for spacing in (0.05, 0.2):
+        fast = dtu_eval.reduce_points(pts, spacing, seed)
+        slow = dtu_eval._reduce_points_loop(pts, spacing, seed)
+        assert np.array_equal(fast, slow)
+
+
 def test_dtu_reduction_spacing_and_mask_indexing():
     pts = np.random.default_rng(0).uniform(0, 1, size=(5000, 3))
     red = dtu_eval.reduce_points(pts, 0.2)
@@ -334,3 +346,16 @@ def test_remote_zip_extracts_each_member_with_one_request(tmp_path):
         extract_member(zf, infos[name], tmp_path / name)
         assert (tmp_path / name).read_bytes() == payload[name]
         assert f.requests - before == 1
+
+
+def test_dtu_diag_sanity_scores_gt_as_perfect():
+    from rai.bench.dtu_diag import ScanGt, sanity_rows
+    from rai.data.adapters.dtu import DtuEval
+
+    g = np.random.default_rng(0)
+    gt = np.c_[g.uniform(0, 40, (4000, 2)), g.uniform(5, 40, 4000)]
+    bb = np.array([[0.0, 0.0, 0.0], [40.0, 40.0, 40.0]])
+    ev = DtuEval(np.ones((21, 21, 21), bool), bb, 2.0, PLANE, np.eye(4))
+    rows = sanity_rows("s", ScanGt(gt, ev, np.eye(4)))
+    assert rows[0]["accuracy_mm"] == 0.0 and rows[0]["completeness_mm"] < 0.3
+    assert rows[0]["frames_used"] == "gt_in_obsmask=1.000"
