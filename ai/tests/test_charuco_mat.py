@@ -133,3 +133,58 @@ def test_collinear_mat_corners_are_a_mat_failure_not_a_crash():
     with pytest.raises(MatNotFoundError, match="degenerate"):
         align_to_mat(BOARD, dets, [c.K for c in cams], [c.T_world_cam for c in cams],
                      min_corners=4)
+
+
+def test_mat_fit_that_does_not_match_the_board_is_rejected():
+    """Corners consistent across views but not shaped like the board (here: the board seen
+    stretched 1.6x along one side, as after mislabelled corners): the scale is not trusted."""
+    from rai.calibration.mat import Detection
+
+    cams = _cameras(6)
+    corners = BOARD.corners_world()
+    stretched = corners * np.array([1.0, 1.6, 1.0])
+    ids = np.arange(len(corners))
+    dets = []
+    for c in cams:
+        T_cw = np.linalg.inv(c.T_world_cam)
+        x = (c.K @ (stretched @ T_cw[:3, :3].T + T_cw[:3, 3]).T).T
+        dets.append(Detection(ids=ids, points=x[:, :2] / x[:, 2:], n_markers=10))
+    with pytest.raises(MatNotFoundError, match="RMS"):
+        align_to_mat(BOARD, dets, [c.K for c in cams], [c.T_world_cam for c in cams])
+
+
+def test_mat_rerun_of_some_objects_keeps_the_other_rows():
+    from rai.bench.mat_scale import merge_rows
+
+    kept = [{"object": "b", "method": "colmap", "status": "ok"},
+            {"object": "a", "method": "vggt", "status": "ok"}]
+    new = [{"object": "c", "method": "vggt", "status": "failed"},
+           {"object": "c", "method": "colmap", "status": "ok"}]
+    out = merge_rows(kept, new)
+    assert [(r["object"], r["method"]) for r in out] == [
+        ("a", "vggt"), ("b", "colmap"), ("c", "colmap"), ("c", "vggt")]
+
+
+def test_mat_report_numbers_come_from_the_rows():
+    from rai.bench.mat_scale import summary_markdown
+
+    base = {"n_views": "36", "n_registered": "36", "mat_images": "30", "mat_corners": "40",
+            "mat_rms_mm": "0.1", "rejected_obs": "0", "extent_mm": "100",
+            "cam_err_mm": "2.0", "obj_points": "1000", "obj_acc_median_mm": "0.5",
+            "obj_acc_p90_mm": "1.5", "reason": ""}
+    rows = [dict(base, object="small", method="colmap", status="ok", scale_err_pct="-0.4",
+                 footprint_x_mm="75", footprint_y_mm="150"),
+            dict(base, object="small", method="vggt", status="ok", scale_err_pct="2.0",
+                 footprint_x_mm="75", footprint_y_mm="150"),
+            dict(base, object="big", method="colmap", status="failed", scale_err_pct="",
+                 reason="mat: mat detected in 0 image(s)", footprint_x_mm="185",
+                 footprint_y_mm="230")]
+    meta = {"title": "T", "date": "d", "command": "c", "commit": "x", "csv": "r.csv"}
+    md = summary_markdown(rows, meta, BOARD)
+    w, h = BOARD.size_mm
+    assert "| colmap | 1 / 1 | 0.40 |" in md
+    assert "| vggt | 1 / 0 | 2.00 |" in md
+    # failed: min((w-185)/2, (h-230)/2); ok: min((w-75)/2, (h-150)/2)
+    assert f"failed runs {min(w - 185, h - 230) / 2:.0f} to" in md
+    assert f"successful runs {min(w - 75, h - 150) / 2:.0f} to" in md
+    assert "big (footprint 185 x 230 mm): mat: mat detected in 0 image(s)" in md

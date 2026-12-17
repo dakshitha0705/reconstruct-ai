@@ -113,6 +113,9 @@ def main(argv: list[str] | None = None) -> int:
     ms.add_argument("--objects", default="all")
     ms.add_argument("--methods", default="colmap,vggt")
     ms.add_argument("--out", type=Path, required=True, help="results CSV")
+    ms.add_argument("--report", type=Path, help="also write a markdown report")
+    ms.add_argument("--from-csv", action="store_true",
+                    help="only rebuild the report from the existing --out CSV")
     en = sub.add_parser("ensemble", help="T006: GT-free scorer vs. ground truth")
     en.add_argument("--case", action="append", required=True, metavar="DATASET=CSV",
                     help="benchmark results to evaluate, e.g. gso=D:/.../results.csv")
@@ -124,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "frames":
         return frames_main(args, argv)
     if args.cmd == "mat":
-        return mat_main(args)
+        return mat_main(args, argv)
 
     try:
         cfg = load_config()
@@ -226,7 +229,7 @@ def ensemble_main(args: argparse.Namespace, argv: list[str] | None) -> int:
     return 0
 
 
-def mat_main(args: argparse.Namespace) -> int:
+def mat_main(args: argparse.Namespace, argv: list[str] | None = None) -> int:
     from rai.bench.mat_scale import run
 
     try:
@@ -245,9 +248,36 @@ def mat_main(args: argparse.Namespace) -> int:
             print(f"{name} unavailable: {why}")
             return 2
         methods[name] = (m, name != "colmap")
-    objects = None if args.objects == "all" else args.objects.split(",")
-    rows = run(cfg, methods, objects, args.out)
-    print(f"{len(rows)} rows -> {args.out}")
+    if not args.from_csv:
+        objects = None if args.objects == "all" else args.objects.split(",")
+        rows = run(cfg, methods, objects, args.out)
+        print(f"{len(rows)} rows -> {args.out}")
+    if args.report:
+        from rai.bench.mat_scale import read_rows, summary_markdown
+        from rai.calibration.board import load_board
+
+        meta = {
+            "title": "Metric scale from the ChArUco mat (T005): GSO objects rendered on the A4 mat",
+            "date": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+            "command": "python -m rai.bench " + " ".join(
+                shlex.quote(a) for a in (argv or sys.argv[1:])),
+            "commit": git_commit(REPO), "csv": str(args.out),
+            "setup": ["36 views per object (3 rings x 12 azimuths), object standing at the mat "
+                      "centre, cameras framing the object plus a 12 cm ring of mat",
+                      "COLMAP 3.12.6 on the full images (the mat adds texture); VGGT on at most "
+                      "28 frames (VRAM cap), object masks only filter its points"],
+            "limitations": [
+                "Synthetic renders of a perfectly flat, perfectly printed mat; real prints have "
+                "printer scaling error and paper curl, so real scale error will be larger.",
+                "An object whose footprint covers the A4 board hides the mat; the method then "
+                "fails (recorded), it does not guess a scale. Larger objects need a larger mat.",
+                "20 objects, one run each; COLMAP is not deterministic across runs on GPU.",
+            ],
+        }
+        md = summary_markdown(read_rows(args.out), meta, load_board())
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(md, encoding="utf-8")
+        print(md)
     return 0
 
 
