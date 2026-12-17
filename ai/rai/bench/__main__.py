@@ -127,7 +127,28 @@ def main(argv: list[str] | None = None) -> int:
                     help="benchmark results to evaluate, e.g. gso=D:/.../results.csv")
     en.add_argument("--agree-rel", type=float, default=0.10)
     en.add_argument("--report", type=Path)
+    mv = sub.add_parser("mat-video", help="T006b: render a GSO object on the mat as an MP4")
+    mv.add_argument("--object", required=True)
+    mv.add_argument("--paper", choices=["A4", "A3"], default="A4")
+    mv.add_argument("--frames", type=int, default=240)
+    mv.add_argument("--out", type=Path, required=True, help="output folder")
+    pc = sub.add_parser("pipeline-check", help="T006b: pipeline model.glb vs. mat-video GT")
+    pc.add_argument("--model", type=Path, required=True)
+    pc.add_argument("--gt", type=Path, required=True)
     args = p.parse_args(argv)
+    if args.cmd == "mat-video":
+        from rai.bench.mat_video import render_mat_video
+
+        obj = load_config().processed_dir("gso") / args.object
+        print(render_mat_video(obj, args.out, args.paper, args.frames))
+        return 0
+    if args.cmd == "pipeline-check":
+        import json as _json
+
+        from rai.bench.mat_video import compare_to_gt
+
+        print(_json.dumps(compare_to_gt(args.model, args.gt), indent=1))
+        return 0
     if args.cmd == "ensemble":
         return ensemble_main(args, argv)
     if args.cmd == "frames":

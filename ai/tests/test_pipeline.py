@@ -147,3 +147,18 @@ def test_unreadable_capture_is_an_input_error(tmp_path):
     res = run_pipeline(empty, tmp_path / "out", reconstructors={})
     assert res.status == "input_error" and res.exit_code == 2
     assert (tmp_path / "out" / "report.md").is_file()
+
+
+def test_a_rerun_reuses_successful_method_results(capture, tmp_path):
+    calls = {"n": 0}
+
+    class Counting(FakeRecon):
+        def reconstruct(self, inp):
+            calls["n"] += 1
+            return super().reconstruct(inp)
+
+    recons = {"colmap": Counting("colmap", 0.002), "vggt": FakeRecon("vggt", fail=True)}
+    s = PipelineSettings(methods=("colmap", "vggt"))
+    run_pipeline(capture, tmp_path, s, reconstructors=recons)
+    res = run_pipeline(capture, tmp_path, s, reconstructors=recons)
+    assert calls["n"] == 1 and res.status == "ok"

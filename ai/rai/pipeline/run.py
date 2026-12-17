@@ -49,6 +49,9 @@ class PipelineSettings:
     mat: str = "auto"  # auto (detect A4 / A3) | A4 | A3 | none
     crop_to_mat: bool = True  # keep points above the mat, within its diagonal from its centre
     colmap_dense_refs: int = 36
+    # VGGT frames: the benchmarks' setting. The free-VRAM formula allows ~31 on this 8 GB GPU,
+    # but Windows does not hand out all reported free memory (31 frames ran out of memory).
+    vggt_frames: int = 28
 
     def __post_init__(self) -> None:
         unknown = set(self.methods) - set(METHODS)
@@ -79,7 +82,7 @@ def default_reconstructors(names: tuple[str, ...], s: PipelineSettings
     from rai.recon.vggt import VggtReconstructor
     from rai.recon.vggt_ba import VggtBaReconstructor
 
-    vggt = VggtReconstructor()
+    vggt = VggtReconstructor(max_frames=s.vggt_frames)
     colmap = ColmapReconstructor(max_dense_images=s.colmap_dense_refs or None)
     all_: dict[str, Reconstructor] = {"colmap": colmap, "vggt": vggt,
                                       "vggt_ba": VggtBaReconstructor(vggt=vggt)}
@@ -127,6 +130,13 @@ def reconstruct_all(recons: dict[str, Reconstructor], images: list[Path], work: 
                     name: str) -> dict[str, ReconOutput]:
     outs: dict[str, ReconOutput] = {}
     for m, r in recons.items():
+        done = work / m / "result.json"
+        if done.is_file():  # resume: keep a finished, successful run of this capture
+            prev = ReconOutput.load(done)
+            if prev.status == "ok" and prev.points_path and Path(prev.points_path).is_file():
+                log.info("%s: reusing %s", m, done)
+                outs[m] = prev
+                continue
         ok, why = r.available()
         if not ok:
             outs[m] = ReconOutput(method=m, status="failed", reason=f"unavailable: {why}",
