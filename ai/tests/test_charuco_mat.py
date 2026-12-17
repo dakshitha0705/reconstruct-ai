@@ -6,8 +6,8 @@ import pytest
 import trimesh
 from scipy.spatial.transform import Rotation
 
-from rai.calibration.board import CONFIG_PATH, LEGACY_PATTERN, load_board
-from rai.calibration.mat import MatNotFoundError, align_to_mat, detect
+from rai.calibration.board import CONFIG_PATH, LEGACY_PATTERN, load_board, load_boards
+from rai.calibration.mat import MatNotFoundError, align_to_mat, detect, select_board
 from rai.calibration.synth import MAT_PNG, mat_renderer
 from rai.data.render import Camera as Cam
 from rai.data.render import MeshRenderer, intrinsics, look_at, render_scene
@@ -25,6 +25,42 @@ def test_committed_mat_png_matches_the_config():
     other.setLegacyPattern(not LEGACY_PATTERN)
     _, ids, _, _ = cv2.aruco.CharucoDetector(other).detectBoard(img)
     assert ids is None or len(ids) < BOARD.n_corners / 2
+
+
+@pytest.mark.parametrize("paper,n_corners", [("A4", 54), ("A3", 88)])
+def test_every_committed_mat_png_matches_its_config(paper, n_corners):
+    board = load_board(paper)
+    assert board.paper == paper and board.png_path.is_file()
+    assert board.png_path.with_suffix(".pdf").is_file()
+    img = cv2.imread(str(board.png_path), cv2.IMREAD_GRAYSCALE)
+    det = detect(img, board)
+    assert det is not None and len(det.ids) == board.n_corners == n_corners
+    other = board.cv_board()
+    other.setLegacyPattern(not LEGACY_PATTERN)
+    _, ids, _, _ = cv2.aruco.CharucoDetector(other).detectBoard(img)
+    assert ids is None or len(ids) < board.n_corners / 2
+
+
+def test_a3_mat_geometry_and_disjoint_markers():
+    a4, a3 = load_boards()
+    assert a3.size_mm == (270.0, 360.0) and a3.square_length_mm == 30.0
+    c = a3.corners_world()
+    xs, ys = np.unique(c[:, 0].round(6)), np.unique(c[:, 1].round(6))
+    assert len(xs) == 8 and len(ys) == 11 and np.allclose(np.diff(xs), 0.03)
+    assert np.allclose(c.mean(0), 0, atol=1e-6)
+    assert not set(a4.marker_ids) & set(a3.marker_ids)
+    # each board's detector reads nothing on the other mat's print
+    for mine, other in ((a4, a3), (a3, a4)):
+        img = cv2.imread(str(other.png_path), cv2.IMREAD_GRAYSCALE)
+        assert detect(img, mine) is None
+        board, dets = select_board([img], [a4, a3])
+        assert board == other and dets[0] is not None
+
+
+def test_marker_ids_must_fit_the_dictionary():
+    cfg = load_board("A3").__dict__ | {"first_marker_id": 200}
+    with pytest.raises(ValueError, match="do not fit"):
+        type(load_board("A3"))(**cfg)
 
 
 def test_corners_world_frame():
@@ -188,3 +224,26 @@ def test_mat_report_numbers_come_from_the_rows():
     assert f"failed runs {min(w - 185, h - 230) / 2:.0f} to" in md
     assert f"successful runs {min(w - 75, h - 150) / 2:.0f} to" in md
     assert "big (footprint 185 x 230 mm): mat: mat detected in 0 image(s)" in md
+
+
+def test_a3_mat_scales_a_large_object():
+    """A 30 x 25 cm object hides most of the A4 mat; on the A3 mat the corners around it are
+    enough, select_board finds the A3 mat, and the scale is recovered."""
+    a3 = load_board("A3")
+    box = trimesh.creation.box(extents=[0.30, 0.25, 0.12])
+    box.apply_translation([0, 0, 0.06])
+    renderers = [mat_renderer(a3), MeshRenderer(box.vertices, box.faces)]
+    cams = _cameras(radius=0.75, ss=2)
+    images = [cv2.resize(render_scene(renderers, c).rgb, (640, 480), interpolation=cv2.INTER_AREA)
+              for c in cams]
+    cams = _cameras(radius=0.75)
+    board, dets = select_board(images, load_boards())
+    assert board.paper == "A3" and sum(d is not None for d in dets) >= 8
+    s_true = 2.5
+    recon_T = []
+    for c in cams:
+        T = c.T_world_cam.copy()
+        T[:3, 3] = T[:3, 3] / s_true
+        recon_T.append(T)
+    al = align_to_mat(board, dets, [c.K for c in cams], recon_T)
+    assert abs(al.scale / s_true - 1) < 0.003 and al.rms_mm < 1.0

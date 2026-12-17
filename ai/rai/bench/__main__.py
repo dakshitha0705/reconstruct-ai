@@ -116,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="only rebuild the report from the existing --out CSV")
     ms = sub.add_parser("mat", help="T005: metric scale from the ChArUco mat (GSO on the mat)")
     ms.add_argument("--objects", default="all")
+    ms.add_argument("--paper", choices=["A4", "A3"], default="A4", help="which mat the scenes use")
     ms.add_argument("--methods", default="colmap,vggt")
     ms.add_argument("--out", type=Path, required=True, help="results CSV")
     ms.add_argument("--report", type=Path, help="also write a markdown report")
@@ -259,14 +260,15 @@ def mat_main(args: argparse.Namespace, argv: list[str] | None = None) -> int:
         methods[name] = (m, name != "colmap")
     if not args.from_csv:
         objects = None if args.objects == "all" else args.objects.split(",")
-        rows = run(cfg, methods, objects, args.out)
+        rows = run(cfg, methods, objects, args.out, paper=args.paper)
         print(f"{len(rows)} rows -> {args.out}")
     if args.report:
         from rai.bench.mat_scale import read_rows, summary_markdown
         from rai.calibration.board import load_board
 
         meta = {
-            "title": "Metric scale from the ChArUco mat (T005): GSO objects rendered on the A4 mat",
+            "title": "Metric scale from the ChArUco mat: GSO objects rendered on the "
+                     f"{args.paper} mat",
             "date": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
             "command": "python -m rai.bench " + " ".join(
                 shlex.quote(a) for a in (argv or sys.argv[1:])),
@@ -278,12 +280,13 @@ def mat_main(args: argparse.Namespace, argv: list[str] | None = None) -> int:
             "limitations": [
                 "Synthetic renders of a perfectly flat, perfectly printed mat; real prints have "
                 "printer scaling error and paper curl, so real scale error will be larger.",
-                "An object whose footprint covers the A4 board hides the mat; the method then "
-                "fails (recorded), it does not guess a scale. Larger objects need a larger mat.",
+                f"An object whose footprint covers the {args.paper} board hides the mat; the "
+                "method then fails (recorded), it does not guess a scale. Objects over about "
+                "25 cm need the A3 mat.",
                 "20 objects, one run each; COLMAP is not deterministic across runs on GPU.",
             ],
         }
-        md = summary_markdown(read_rows(args.out), meta, load_board())
+        md = summary_markdown(read_rows(args.out), meta, load_board(args.paper))
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(md, encoding="utf-8")
         print(md)

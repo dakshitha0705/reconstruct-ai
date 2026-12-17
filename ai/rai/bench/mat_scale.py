@@ -20,8 +20,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from rai.calibration.board import BoardConfig, load_board
-from rai.calibration.mat import MatNotFoundError, align_to_mat, detect
+from rai.calibration.board import BoardConfig, load_board, load_boards
+from rai.calibration.mat import MatNotFoundError, align_to_mat, select_board
 from rai.calibration.synth import mat_renderer
 from rai.config import Config
 from rai.data.record import Record
@@ -37,8 +37,8 @@ ELEVATIONS = (30.0, 50.0)
 PER_RING = 18  # 20-degree steps
 SUPERSAMPLE = 2
 ABOVE_MAT_M = 0.003  # object points: higher than this above the mat plane
-FIELDS = ["object", "method", "status", "reason", "extent_mm", "footprint_x_mm", "footprint_y_mm",
-          "n_views", "n_registered",
+FIELDS = ["object", "method", "mat", "status", "reason", "extent_mm", "footprint_x_mm",
+          "footprint_y_mm", "n_views", "n_registered",
           "mat_images", "mat_corners", "mat_rms_mm", "rejected_obs", "scale_err_pct",
           "cam_err_mm", "obj_points", "obj_acc_median_mm", "obj_acc_p90_mm"]
 
@@ -125,7 +125,13 @@ def score(scene: Scene, method: Reconstructor, board: BoardConfig, work: Path,
         row.update(status="failed", reason="method returned no full cameras")
         return row
     idx = sorted(out.cameras)
-    dets = [detect(cv2.imread(str(scene.images[i])), board) for i in idx]
+    # which mat is in the images is detected, not assumed (both mats are candidates)
+    found, dets = select_board([cv2.imread(str(scene.images[i])) for i in idx], load_boards())
+    row["mat"] = found.paper
+    if found != board:
+        row.update(status="failed", reason=f"mat: detected the {found.paper} mat, scene has "
+                                            f"the {board.paper} mat")
+        return row
     try:
         al = align_to_mat(board, dets, [np.asarray(out.cameras[i]["K"]) for i in idx],
                           [np.asarray(out.cameras[i]["T_world_cam"]) for i in idx])
@@ -151,9 +157,10 @@ def score(scene: Scene, method: Reconstructor, board: BoardConfig, work: Path,
 
 
 def run(cfg: Config, methods: dict[str, tuple[Reconstructor, bool]],
-        objects: list[str] | None, out_csv: Path) -> list[dict[str, object]]:
-    board = load_board()
-    root = cfg.data_root / "bench-data" / "gso-mat"
+        objects: list[str] | None, out_csv: Path, paper: str = "A4") -> list[dict[str, object]]:
+    board = load_board(paper)
+    tag = "gso-mat" if paper == "A4" else f"gso-mat-{paper.lower()}"
+    root = cfg.data_root / "bench-data" / tag
     paths = sorted(cfg.processed_dir("gso").glob("*/record.json"))
     if objects:
         paths = [p for p in paths if p.parent.name in set(objects)]
@@ -178,7 +185,7 @@ def run(cfg: Config, methods: dict[str, tuple[Reconstructor, bool]],
         verts = np.asarray(load_glb(rp.parent / rec.gt_mesh).vertices)  # type: ignore[operator]
         extent = float((verts.max(0) - verts.min(0)).max())
         for name, (method, use_masks) in methods.items():
-            work = cfg.data_root / "runs" / "gso-mat" / name / rec.source_id
+            work = cfg.data_root / "runs" / tag / name / rec.source_id
             if work.exists():
                 shutil.rmtree(work)
             row = score(scene, method, board, work, use_masks)
