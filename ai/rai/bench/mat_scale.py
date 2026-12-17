@@ -37,7 +37,8 @@ ELEVATIONS = (30.0, 50.0)
 PER_RING = 18  # 20-degree steps
 SUPERSAMPLE = 2
 ABOVE_MAT_M = 0.003  # object points: higher than this above the mat plane
-FIELDS = ["object", "method", "status", "reason", "extent_mm", "n_views", "n_registered",
+FIELDS = ["object", "method", "status", "reason", "extent_mm", "footprint_x_mm", "footprint_y_mm",
+          "n_views", "n_registered",
           "mat_images", "mat_corners", "mat_rms_mm", "rejected_obs", "scale_err_pct",
           "cam_err_mm", "obj_points", "obj_acc_median_mm", "obj_acc_p90_mm"]
 
@@ -156,6 +157,12 @@ def run(cfg: Config, methods: dict[str, tuple[Reconstructor, bool]],
     paths = sorted(cfg.processed_dir("gso").glob("*/record.json"))
     if objects:
         paths = [p for p in paths if p.parent.name in set(objects)]
+    ran = {p.parent.name for p in paths}
+    kept: list[dict[str, object]] = (
+        [r for r in read_rows(out_csv) if r["object"] not in ran] if out_csv.is_file() else [])
+    for r in kept:  # rows from before the footprint columns existed
+        if not r.get("footprint_x_mm") and (root / str(r["object"]) / "gt_on_mat.ply").is_file():
+            r.update(footprint(root / str(r["object"]) / "gt_on_mat.ply"))
     rows: list[dict[str, object]] = []
     for rp in paths:
         rec = Record.load(rp)
@@ -176,11 +183,27 @@ def run(cfg: Config, methods: dict[str, tuple[Reconstructor, bool]],
                 shutil.rmtree(work)
             row = score(scene, method, board, work, use_masks)
             row["extent_mm"] = round(extent * 1000, 1)
+            row.update(footprint(scene.mesh_path))
             rows.append(row)
             log.info("%s %s: %s %s scale err %s%%", name, rec.source_id, row["status"],
                      row.get("reason", ""), row.get("scale_err_pct"))
-            _write(out_csv, rows)
-    return rows
+            _write(out_csv, merge_rows(kept, rows))
+    return merge_rows(kept, rows)
+
+
+def footprint(gt_on_mat: Path) -> dict[str, float]:
+    """Object's axis-aligned footprint on the mat (mat X = squares_x side, Y = squares_y), mm."""
+    import trimesh
+
+    v = np.asarray(trimesh.load(gt_on_mat, process=False).vertices)
+    e = (v.max(0) - v.min(0)) * 1000
+    return {"footprint_x_mm": round(float(e[0]), 1), "footprint_y_mm": round(float(e[1]), 1)}
+
+
+def merge_rows(kept: list[dict[str, object]], new: list[dict[str, object]]
+               ) -> list[dict[str, object]]:
+    """Rows of objects not rerun stay; result sorted by (object, method) like a full run."""
+    return sorted(kept + new, key=lambda r: (str(r["object"]), str(r["method"])))
 
 
 def _write(path: Path, rows: list[dict[str, object]]) -> None:
@@ -190,3 +213,89 @@ def _write(path: Path, rows: list[dict[str, object]]) -> None:
         w.writeheader()
         for r in rows:
             w.writerow({k: r.get(k, "") for k in FIELDS})
+
+
+def read_rows(path: Path) -> list[dict[str, str]]:
+    with path.open(newline="", encoding="utf-8") as fh:
+        return list(csv.DictReader(fh))
+
+
+def summary_markdown(rows: list[dict[str, str]], meta: dict[str, object],
+                     board: BoardConfig | None = None) -> str:
+    """T005 report; every number is computed from ``rows`` (the mat-scale CSV)."""
+    import statistics
+
+    def fl(r: dict[str, str], k: str) -> float:
+        return float(r[k])
+
+    def stat(vals: list[float], fn: str = "median") -> str:
+        if not vals:
+            return "-"
+        if fn == "p90":
+            return f"{float(np.percentile(vals, 90)):.2f}"
+        if fn == "max":
+            return f"{max(vals):.2f}"
+        return f"{statistics.median(vals):.2f}"
+
+    L = [f"# {meta['title']}", "", f"- **Date:** {meta['date']}",
+         f"- **Command:** `{meta['command']}`", f"- **Commit:** `{meta['commit']}`",
+         f"- **Results CSV:** `{meta['csv']}`", ""]
+    L += [f"- {x}" for x in meta.get("setup", [])] + [""]  # type: ignore[union-attr]
+    if board is not None:
+        w, h = board.size_mm
+        L += [f"Mat: {board.squares_x} x {board.squares_y} squares of "
+              f"{board.square_length_mm:g} mm (board area {w:g} x {h:g} mm).", ""]
+    L += ["## Results", "",
+          "Everything is in the mat's world frame, scaled by the mat alone (no ground-truth "
+          "alignment). Scale error = recovered scale / true scale - 1. Camera error = RMSE of "
+          "camera centres vs. ground truth in the mat frame. Object accuracy = distance from "
+          "reconstructed object points (> 3 mm above the mat) to the GT mesh. Statistics over "
+          "successful runs.", "",
+          "| method | ok / failed | abs. scale error median (%) | p90 (%) | max (%) | "
+          "camera error median (mm) | object accuracy median (mm) | object accuracy p90 "
+          "median (mm) |", "|---|---|---|---|---|---|---|---|"]
+    methods = sorted({r["method"] for r in rows})
+    for m in methods:
+        rs = [r for r in rows if r["method"] == m]
+        ok = [r for r in rs if r["status"] == "ok"]
+        se = [abs(fl(r, "scale_err_pct")) for r in ok]
+        L.append(f"| {m} | {len(ok)} / {len(rs) - len(ok)} | {stat(se)} | {stat(se, 'p90')} | "
+                 f"{stat(se, 'max')} | {stat([fl(r, 'cam_err_mm') for r in ok])} | "
+                 f"{stat([fl(r, 'obj_acc_median_mm') for r in ok])} | "
+                 f"{stat([fl(r, 'obj_acc_p90_mm') for r in ok])} |")
+    fails = [r for r in rows if r["status"] != "ok"]
+
+    def fp(r: dict[str, str]) -> str:
+        if r.get("footprint_x_mm"):
+            return f"footprint {fl(r, 'footprint_x_mm'):.0f} x {fl(r, 'footprint_y_mm'):.0f} mm"
+        return f"largest dim. {fl(r, 'extent_mm'):.0f} mm"
+    L += ["", f"## Failures ({len(fails)} of {len(rows)} runs)", ""]
+    if fails:
+        if board is not None and all(r.get("footprint_x_mm") for r in rows):
+            w, h = board.size_mm
+
+            def margin(r: dict[str, str]) -> float:
+                """Smallest uncovered strip of board beside the object's footprint, mm."""
+                return min(w - fl(r, "footprint_x_mm"), h - fl(r, "footprint_y_mm")) / 2
+
+            fm = [margin(r) for r in fails]
+            om = [margin(r) for r in rows if r["status"] == "ok"]
+            L += [f"Smallest uncovered strip of board beside the object's footprint (negative = "
+                  f"the object overhangs that side): failed runs {min(fm):.0f} to {max(fm):.0f} "
+                  f"mm; successful runs {min(om):.0f} to {max(om):.0f} mm. Squares are "
+                  f"{board.square_length_mm:g} mm.", ""]
+        L += [f"- {r['method']} / {r['object']} ({fp(r)}): {r['reason']}" for r in fails]
+    else:
+        L.append("- none")
+    L += ["", "## Per object", "",
+          "| object | footprint / largest dim. | method | status | registered | "
+          "mat images | mat corners | scale error (%) | camera error (mm) | object acc. median "
+          "(mm) |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in sorted(rows, key=lambda r: (fl(r, "extent_mm"), r["object"], r["method"])):
+        ok = r["status"] == "ok"
+        L.append(f"| {r['object']} | {fp(r)} | {r['method']} | {r['status']} | "
+                 f"{r['n_registered']} | {r['mat_images']} | {r['mat_corners']} | "
+                 + (f"{fl(r, 'scale_err_pct'):+.2f} | {fl(r, 'cam_err_mm'):.1f} | "
+                    f"{fl(r, 'obj_acc_median_mm'):.2f} |" if ok else "| | |"))
+    L += ["", "## Limitations", ""] + [f"- {x}" for x in meta.get("limitations", [])]  # type: ignore[union-attr]
+    return "\n".join(L).rstrip() + "\n"
