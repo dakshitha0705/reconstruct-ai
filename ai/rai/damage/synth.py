@@ -59,6 +59,7 @@ class DamagedSample:
     surface: np.ndarray  # (n_damaged_faces,) index into SURFACE_LABELS
     visibility: np.ndarray  # (n_damaged_faces,) index into VISIBILITY_LABELS
     meta: dict[str, object] = field(default_factory=dict)
+    cameras: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))  # (n, 3) centres
 
 
 # ------------------------------------------------------------------------------ helpers
@@ -244,7 +245,7 @@ def damage(mesh: trimesh.Trimesh, spec: DamageSpec) -> DamagedSample:
     visibility = (~seen).astype(np.uint8)
     meta.update(n_cameras=len(cams), gap_center_deg=gap_center,
                 unobserved_area_rel=float(dmg.area_faces[visibility == 1].sum() / dmg.area))
-    return DamagedSample(orig, dmg, orig_state, surface, visibility, meta)
+    return DamagedSample(orig, dmg, orig_state, surface, visibility, meta, cams)
 
 
 def observed_points(s: DamagedSample, n: int = 50000, seed: int = 0
@@ -266,7 +267,7 @@ def save_sample(s: DamagedSample, out: Path, extra_meta: dict[str, object] | Non
 
     labels.npz: ``original_state`` (per original.glb face), ``surface`` and ``visibility``
     (per damaged.glb face), ``observed_points`` / ``observed_surface`` (points on the observed
-    damaged surface), and the label legends."""
+    damaged surface), ``cameras`` (rig camera centres), and the label legends."""
     import json
 
     from rai.geometry.io import save_glb
@@ -278,6 +279,7 @@ def save_sample(s: DamagedSample, out: Path, extra_meta: dict[str, object] | Non
     np.savez_compressed(
         out / "labels.npz", original_state=s.original_state, surface=s.surface,
         visibility=s.visibility, observed_points=pts.astype(np.float32), observed_surface=lab,
+        cameras=s.cameras.astype(np.float32),
         original_states=np.array(ORIGINAL_STATES), surface_labels=np.array(SURFACE_LABELS),
         visibility_labels=np.array(VISIBILITY_LABELS))
     meta = {**s.meta, **(extra_meta or {}), "frame": "z_up_m (GLB files: Y-up per glTF)",

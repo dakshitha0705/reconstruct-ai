@@ -1,6 +1,7 @@
 """``python -m rai.damage synth [--objects all] [--per-object 5] [--out DIR]``
+``python -m rai.damage map-eval --out results.csv [--report table.md]`` (T009)
 
-Writes one folder per sample under ``RAI_DATA_ROOT/processed/<dataset>-damage/`` (default):
+Writes one folder per sample under ``RAI_DATA_ROOT/derived/<dataset>-damage/`` (default):
 ``<object>/<nn>-<kind>[-gap]/`` with original.glb, damaged.glb, labels.npz, meta.json.
 Kinds cycle chip, rim_break, missing_region, fracture, none; a 240-degree scan gap (cameras on
 a 120-degree arc only) is added to every other sample, alternating per object, so every kind
@@ -34,12 +35,28 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--gap-deg", type=float, default=240.0,
                    help="azimuth sector without cameras; 90 hides almost nothing extra (T007)")
     s.add_argument("--out", type=Path)
+    e = sub.add_parser("map-eval", help="T009: score the damage map on the synthetic samples")
+    e.add_argument("--samples", type=Path, help="default RAI_DATA_ROOT/derived/gso-damage")
+    e.add_argument("--out", type=Path, required=True, help="results CSV")
+    e.add_argument("--report", type=Path, help="also write the summary table (markdown)")
     args = p.parse_args(argv)
     try:
         cfg = load_config()
     except ConfigError as exc:
         print(f"config error: {exc}")
         return 2
+    if args.cmd == "map-eval":
+        from rai.damage.evaluate import run, summary_markdown
+
+        rows = run(args.samples or cfg.data_root / "derived" / "gso-damage", args.out)
+        if not rows:
+            print("no samples found (expected <samples>/<object>/<sample>/labels.npz)")
+            return 2
+        table = summary_markdown(rows)
+        if args.report:
+            args.report.write_text(table, encoding="utf-8")
+        print(table)
+        return 0
     recs = sorted(cfg.processed_dir(args.dataset).glob("*/record.json"))
     if args.objects != "all":
         recs = [r for r in recs if r.parent.name in set(args.objects.split(","))]

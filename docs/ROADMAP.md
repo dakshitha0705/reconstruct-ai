@@ -21,8 +21,8 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 ## v0.2 — Damage + completion
 - [x] T007 Synthetic damage generator (missing region, fracture, chip, scan gap) with separate labels
 - [x] T008a Cross-dataset dedup (D2 shape descriptor) + train/val/test splits
-- [ ] T008b Fantastic Breaks + ShapeNet subset adapters — **blocked: user** (Fantastic Breaks licence unstated; ShapeNet gated)
-- [ ] T009 Damage map: observed / unobserved / missing / fractured (visibility + fracture edges + symmetry)
+- [ ] T008b Fantastic Breaks + ShapeNet subset adapters — **deferred: licence/gated** (Fantastic Breaks licence unstated; ShapeNet gated; user decision 2026-12-18)
+- [x] T009 Damage map: observed / unobserved / missing / fractured (visibility + fracture edges; symmetry moved to T010)
 - [ ] T010 Completion router + symmetry strategy
 - [ ] T011 Learned completion baseline (PoinTr family) — licence check first
 - [ ] T012 Generative completion (TRELLIS.2 / Pixal3D / SAM 3D class) registered to scan, gap-fill only — licence + VRAM check
