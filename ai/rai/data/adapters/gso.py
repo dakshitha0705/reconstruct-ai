@@ -357,7 +357,7 @@ def convert_model(
                   + f" Google Scanned Objects, {SOURCE_URL}"),
             license=meta["license_name"], license_url=meta["license_url"],
         ),
-        split="test",  # no training yet; real splits come with cross-dataset dedup (T008)
+        split=None,  # assigned by `python -m rai.data splits` after cross-dataset dedup (T008a)
     )
     problems = record.problems()
     if problems:

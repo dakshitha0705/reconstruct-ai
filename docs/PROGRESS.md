@@ -5,30 +5,39 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 1. *(no action)* **OmniObject3D: blocked: no access.** OpenXLab does not work from India (your
    message, 2026-12-16) and the Drive mirror is over quota. Dropped for now; T003 now uses DTU MVS
    and Stanford-ORB instead (no accounts).
-2. **C: is full, and VGGT no longer runs (blocking GPU work).** 559 MB free on C: (2026-12-18
-   05:30, falling). Since then VGGT fails with "CUDA error: out of memory" even on a single object
-   with the GPU idle; the same benchmark ran fine at 04:00. The likely cause is that Windows cannot
-   grow the page file. Please free several GB on C:; one candidate is
-   `C:\Users\Dakshitha\.cache\huggingface` (~600 MB, a redundant copy because `HF_HOME` points to D:).
-   Tests now run with `--basetemp` on D:, so they are not affected.
+2. **T008b, dataset access (two separate asks):**
+   - **Fantastic Breaks** (real broken/complete scan pairs): the licence is unclear. Neither the
+     project page (terascale-all-sensing-research-studio.github.io/FantasticBreaks) nor its Drive
+     folder (one 8.24 GB zip) states a licence or terms. Not downloaded. Options: ask the authors
+     for terms, or tell me to skip it.
+   - **ShapeNetCore** is gated on Hugging Face: your account plus a form (name, advisor/PI,
+     institution); non-commercial research only. If you request access, I can use an HF token
+     from `HF_TOKEN` (never committed).
 3. *(optional)* **NVIDIA driver update to R580+** would allow COLMAP 4.x (built with CUDA 13.2).
-   Driver is still 560.94 (checked 2026-12-16), so COLMAP stays at 3.12.6.
-4. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
+   Driver is still 560.94 (checked again 2026-12-18 after your update), so COLMAP stays at 3.12.6
+   and the COLMAP 4.x DTU comparison is not run.
+4. *(optional)* **Page file:** `C:\pagefile.sys` (6.4 GB) is still on C:, not on D:.
+5. *(info)* **Python 3.11 was partly uninstalled** during the C: cleanup (`python.exe` and DLLs
+   gone from `AppData\Local\Programs\Python\Python311`). The project venv now uses an official
+   Python 3.11.9 (nuget.org package) unpacked at `D:\reconstruct-data\tools\python-3.11.9`; nothing
+   was reinstalled. If you reinstall Python 3.11 system-wide, nothing needs to change.
+6. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
    Hugging Face (account). The benchmark uses the non-commercial VGGT-1B (allowed for development).
-5. *(optional, whenever you like)* **Try the pipeline on your own phone video:** print
+7. *(optional, whenever you like)* **Try the pipeline on your own phone video:** print
    `scripts/calibration/charuco_mat_A4.pdf` (or `_A3.pdf` for objects over ~25 cm) at 100 %, stand the
    object on it, film 2 slow turns at two heights, then run
    `cd ai && .venv\Scripts\python -m rai.pipeline run <video.mp4>`. Only rendered videos are tested so far.
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12). `ruff` clean, 171 tests pass.
+- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13). `ruff` clean, 177 tests pass.
 - Driver still 560.94 on 2026-12-18 → COLMAP stays 3.12.6; no COLMAP 4.x DTU rerun.
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: is nearly full
   (page file grows to ~13 GB), so heavy jobs run one at a time and temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next by roadmap order: T008 (Fantastic Breaks + ShapeNet adapters, dedup, splits): licence and size checks and downloads need no GPU; GPU work waits until C: is freed.
+- Next by roadmap order: T009 (damage map). T008b (Fantastic Breaks + ShapeNet) is blocked on you.
+- Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
 ## Done
@@ -45,7 +54,8 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T005a | A3 ChArUco mat (9 × 12 × 30 mm, ids 100–153), auto-selected vs. A4 | [report](experiments/2026-12-18-mat-scale-a3.md): 19/20 ok for COLMAP and VGGT (A4: 15/20, 14/20); only the toaster (288 × 318 mm footprint) fails. Abs. scale error median COLMAP 0.07 %, VGGT 5.71 %. One COLMAP "+16.3 % scale error" turned out to be a benchmark artefact (T005b: 0.13 %); max now 0.36 % |
 | T006b | `python -m rai.pipeline run <video\|folder>`: frames → COLMAP / VGGT / VGGT+BA → scorer → mat scale → point-cloud GLB (`source = observed`) + report | [report](experiments/2026-12-18-pipeline-videos.md): rendered videos, GT only afterwards: Whey tub (A4) acc. median 0.32 mm, F@2 mm 0.76, extent within 5 mm; TZX shoe (A3) 0.51 mm, F@2 mm 0.67, but leftover background inflates the bounding box |
 | T007 | Synthetic damage generator: chip, rim break, missing region, fracture (manifold3d booleans) + scan gaps, labelled separately (original_state / surface / visibility) | [report](experiments/2026-12-18-damage-synth-gso.md): 100 GSO samples (5 per object), 0 failed, 126 MB, ~5 min. 18/20 meshes watertight after welding; 2 get open cuts (no fracture surface). 240° camera gap → 27–36 % unobserved area, never labelled as damage |
-| T005b | Mat benchmark: robust GT reference scale (`umeyama_robust`, column `cam_outliers`); `--rescore-colmap` re-scores from cached cameras | [A3 report](experiments/2026-12-18-mat-scale-a3.md): Black_Forest +16.30 % → +0.13 % (3 COLMAP cameras ~910 mm off had biased the reference; the mat fit had already rejected them). COLMAP A3 abs. scale error median/p90/max 0.08 / 0.17 / 0.36 %. [A4 report](experiments/2026-12-17-mat-scale.md) summary unchanged. VGGT rows not re-scored (VGGT out of memory, C: full) |
+| T005b | Mat benchmark: robust GT reference scale (`umeyama_robust`, column `cam_outliers`); `--rescore-colmap` re-scores from cached cameras | [A3 report](experiments/2026-12-18-mat-scale-a3.md): Black_Forest +16.30 % → +0.13 % (3 COLMAP cameras ~910 mm off had biased the reference; the mat fit had already rejected them). COLMAP A3 abs. scale error median/p90/max 0.08 / 0.17 / 0.36 %. [A4 report](experiments/2026-12-17-mat-scale.md) summary unchanged. VGGT rows rerun after C: was freed: A4 median 2.74 % (unchanged), A3 5.71 → 5.75 %. OOM retry verified on the GPU (36 → 27 → 20 frames, succeeded) |
+| T008a | Cross-dataset dedup (D2 shape distribution, 4096 points, L1 < 0.03) + splits (assigned split never changes; a group with a test member is all test; new groups hash 80/10/10); `python -m rai.data splits` | [report](experiments/2026-12-18-dedup-splits.md): 69 records → 49 groups; each `gso-video:X` grouped with `gso:X`, no different objects merged (closest different pair L1 0.044; resampling noise ≤ 0.023). All 69 test (all are benchmark objects). T007 samples moved to `derived/gso-damage`; `validate` 0 errors |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -110,7 +120,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   (GSO sparse rig, Stanford-ORB) the reports say so.
 
 ## Known problems
-- `split` / `dedup_group` empty until T008 (`split` is `test` for GSO).
+- Dedup uses D2, a weak descriptor with a thin margin (0.023 noise vs 0.042 closest different pair).
 - COLMAP is not deterministic across runs on GPU: a rerun of Stanford-ORB changed which objects
   register (e.g. blocks 48 views: 10 → 2 cameras). Single runs per configuration.
 - VGGT's poses on Stanford-ORB are off by ~5–10 % of the camera ring (12× COLMAP's), so the T006
@@ -119,9 +129,6 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   does not depend on VGGT's accuracy (e.g. reprojection error of each method's own tracks).
 - VGGT's DTU official error: 2.52 mm with our camera-centre alignment, 0.88 mm with ICP onto GT,
   paper 0.38 mm. The remaining gap cannot be attributed (T006a).
-- VGGT fails with "CUDA error: out of memory" since C: filled up (see Needs you). The OOM retry now
-  frees the failed attempt's memory before retrying; not yet verified on the GPU, because the
-  failure is now a driver-level error, not an allocator OOM.
 - `rai.bench.recon` (main reconstruction benchmark) still aligns with a plain fit over all cameras;
   runs with misplaced cameras are flagged as bad pose and reported separately, so the numbers stay
   comparable with earlier reports.
@@ -130,7 +137,6 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - VGGT can hit CUDA out-of-memory when the GPU or host is busy; it retries with 25 % fewer frames.
 - 2 of 20 GSO meshes are not watertight even after welding; T007 gives them open cuts without a
   fracture surface.
-- C: is nearly full; run pytest with `--basetemp` on D:.
 - The A4 mat (175 × 250 mm board) fails when the object hides it: all 10 mat failures are objects
   274–318 mm long whose renders show no mat or only one line of corners. Footprint alone does not
   predict it (PEPSI, 403 mm long, succeeds), so there is no simple size rule yet. Larger objects
