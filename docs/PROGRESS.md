@@ -26,13 +26,13 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14). `ruff` clean, 185 tests pass.
+- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14), T010 (#15). `ruff` clean, 189 tests pass.
 - Driver still 560.94 on 2026-12-18 → COLMAP stays 3.12.6; no COLMAP 4.x DTU rerun.
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: has ~16 GB free and
   the page file is on D:. Heavy jobs run one at a time; temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next by roadmap order: T010 (completion router + symmetry). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
+- Next by roadmap order: T011 (learned completion baseline, PoinTr family; licence check first). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
 - Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
@@ -53,6 +53,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T005b | Mat benchmark: robust GT reference scale (`umeyama_robust`, column `cam_outliers`); `--rescore-colmap` re-scores from cached cameras | [A3 report](experiments/2026-12-18-mat-scale-a3.md): Black_Forest +16.30 % → +0.13 % (3 COLMAP cameras ~910 mm off had biased the reference; the mat fit had already rejected them). COLMAP A3 abs. scale error median/p90/max 0.08 / 0.17 / 0.36 %. [A4 report](experiments/2026-12-17-mat-scale.md) summary unchanged. VGGT rows rerun after C: was freed: A4 median 2.74 % (unchanged), A3 5.71 → 5.75 %. OOM retry verified on the GPU (36 → 27 → 20 frames, succeeded) |
 | T008a | Cross-dataset dedup (D2 shape distribution, 4096 points, L1 < 0.03) + splits (assigned split never changes; a group with a test member is all test; new groups hash 80/10/10); `python -m rai.data splits` | [report](experiments/2026-12-18-dedup-splits.md): 69 records → 49 groups; each `gso-video:X` grouped with `gso:X`, no different objects merged (closest different pair L1 0.044; resampling noise ≤ 0.023). All 69 test (all are benchmark objects). T007 samples moved to `derived/gso-damage`; `validate` 0 errors |
 | T009 | Damage map without learning: free-space votes of the cameras (front side only, voxelized scan, ≥ 2 votes = missing, 1 = uncertain, 0 = unobserved); observed points next to a missing place and turned away from it = fractured; `python -m rai.damage map-eval` | [report](experiments/2026-12-18-damage-map.md), 100 T007 samples: observable missing points → missing 1.00 (median), all missing → missing 0.89 (the rest unobserved/uncertain, never seen); unobserved → missing 0.00; fracture precision 0.66, recall 0.28; false damage verdict 2/20 undamaged samples (thin overhangs). 185 tests |
+| T010 | Completion router + symmetry strategy: mirror planes and rotation axes detected on the observed points, scored only where a camera could see; the first candidate that fills ≥ 20 points wins, else "ask the user"; fills only places the cameras saw empty, `source = predicted`, observed points untouched; `python -m rai.completion eval` | [report](experiments/2026-12-19-completion-router.md), 100 T007 samples, test half (7 objects) at fill gap 2, threshold 0.9: 24/35 routed, precision 0.99, removed coverage 0.52, unseen coverage 0.00 (never-seen surface left to T011/T012). Undamaged objects: 3/20 still get a wrong fill above the threshold. 189 tests |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -127,6 +128,17 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - T009: symmetry moved to T010, where completion geometry exists to compare against. The damage
   map is not wired into `rai.pipeline` yet (needs completion query points).
 
+- T010: symmetry fills only `missing` places. Run 1 showed fills in never-seen places were right
+  only 0.45–0.58 of the time, against 0.93 in places the cameras saw empty.
+- T010: candidates are tried in order until one fills ≥ 20 points. The best-supported mirror on a
+  bitten cylinder passed through the bite (support 1.0, filled nothing). Test-half coverage went
+  from 0.29 to 0.68 at gap 1.
+- T010: fill gap 2 × tol, threshold 0.9, both chosen on the tune half (13 objects). Gap 2 gives
+  precision 1.00 / coverage 0.42 against 0.80 / 0.57 at gap 1. A wrong predicted point costs more
+  than a gap left for the next strategy.
+- T010: the router must only run on objects judged damaged (damage map or user). Not enforced in
+  code yet; to be enforced when it is wired into the pipeline.
+
 ## Known problems
 - Dedup uses D2, a weak descriptor with a thin margin (0.023 noise vs 0.042 closest different pair).
 - COLMAP is not deterministic across runs on GPU: a rerun of Stanford-ORB changed which objects
@@ -158,3 +170,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   still called missing (Surface Saver ring 0.25, toaster 0.13 of unobserved points); both false
   damage verdicts come from this. Fracture recall is low (0.28) and missing_region with a 240° gap
   has fracture precision 0.03. Tested on synthetic damage only (no licensed real set).
+- T010 completion: a mirror image landing in seen-empty space looks like a hole. On undamaged
+  objects 14/20 get wrong proposals at gap 2, 3/20 above the 0.9 threshold (43–84 points). Small
+  or blocky objects can pick a wrong plane (Granimals: diagonal mirror). Never-seen surface is not
+  completed. Synthetic damage only; 7 test objects.

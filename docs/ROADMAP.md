@@ -23,7 +23,7 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [x] T008a Cross-dataset dedup (D2 shape descriptor) + train/val/test splits
 - [ ] T008b Fantastic Breaks + ShapeNet subset adapters — **deferred: licence/gated** (Fantastic Breaks licence unstated; ShapeNet gated; user decision 2026-12-18)
 - [x] T009 Damage map: observed / unobserved / missing / fractured (visibility + fracture edges; symmetry moved to T010)
-- [ ] T010 Completion router + symmetry strategy
+- [x] T010 Completion router + symmetry strategy
 - [ ] T011 Learned completion baseline (PoinTr family) — licence check first
 - [ ] T012 Generative completion (TRELLIS.2 / Pixal3D / SAM 3D class) registered to scan, gap-fill only — licence + VRAM check
 - [ ] T013 Merge + meshing + watertight solid; per-vertex `source`; completion benchmark report
