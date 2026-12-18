@@ -15,7 +15,7 @@ damage and scan gaps apart (MASTER_PROMPT §8, §12; CLAUDE.md rule 4).
   `observed` / `unobserved`; points sampled on the observed damaged surface with their label.
 - Meshes that are not watertight after welding get an open cut (no fracture surface), flagged.
 - `python -m rai.damage synth`: N samples per GSO object (kinds cycle; every other sample has a
-  90-degree gap), budget-checked, written under `RAI_DATA_ROOT/processed/gso-damage/`.
+  90-degree gap), budget-checked, written under `RAI_DATA_ROOT/derived/gso-damage/` (moved from `processed/` in T008a).
 
 ## Acceptance criteria
 - Tests on synthetic meshes: damage removes volume and creates fracture surface inside the

@@ -29,7 +29,8 @@ RAI_DATA_ROOT/            (default D:\reconstruct-data)
       images/             RGB frames
       masks/              optional object masks
       mesh/gt.glb         ground truth (if any)
-  splits/                 train/val/test lists after dedup
+  splits/                 train/val/test lists after dedup (`python -m rai.data splits`)
+  derived/<name>/         generated training samples, not unified records (e.g. gso-damage, T007)
   index/                  embeddings (Objaverse-XL etc.)
   logs/
 ```
@@ -46,7 +47,7 @@ first and refuse to exceed the budget.
   "gt_mesh": "mesh/gt.glb",
   "damage": null,
   "split": "test",
-  "dedup_group": "sha:..."
+  "dedup_group": "d2:<smallest object_id in the group>"
 }
 ```
 `damage` (when present): `{"type": "missing_region|fracture|chip", "source": "synthetic|real", "complete_mesh": "..."}`.

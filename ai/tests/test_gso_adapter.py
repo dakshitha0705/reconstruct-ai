@@ -270,7 +270,7 @@ def test_depth_backprojects_onto_mesh_surface(converted_gso, cfg):
 
 def test_records_have_frame_split_and_attribution(converted_gso):
     for rec in converted_gso.iter_records():
-        assert rec.frame == "z_up_m" and rec.split == "test" and rec.dedup_group is None
+        assert rec.frame == "z_up_m" and rec.split is None and rec.dedup_group is None
         assert rec.attribution.license == rec.license
         assert rec.attribution.license_url == rec.license_url
         assert rec.source_id in rec.attribution.text

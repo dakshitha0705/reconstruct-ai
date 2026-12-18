@@ -3,7 +3,7 @@
 - **Date:** 2026-12-18
 - **Command:** `python -m rai.damage synth --per-object 5` (defaults: dataset gso, 240-degree gap)
 - **Commit:** `097db8988b1125183b5b0fe0f15cce5166fedf97`
-- **Output:** `D:\reconstruct-data\processed\gso-damage\` (100 samples, 126 MB); log
+- **Output:** `D:\reconstruct-data\derived\gso-damage\` (moved from `processed\` in T008a) (100 samples, 126 MB); log
   `D:\reconstruct-data\logs\t007-synth.log`
 - **Environment:** Windows 11, Python 3.11.9, trimesh 5.2.5, manifold3d 4.0.0, open3d 0.20.0.
 - **Runtime:** about 5 minutes for 100 samples on the CPU.

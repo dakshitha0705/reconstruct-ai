@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     except budget.BudgetExceededError as exc:
         print(f"refused: {exc}")
         return 2
-    out_root = args.out or cfg.processed_dir(f"{args.dataset}-damage")
+    # derived samples, not unified records: kept out of processed/ (validate, splits)
+    out_root = args.out or cfg.data_root / "derived" / f"{args.dataset}-damage"
     n_ok = n_fail = 0
     for j, rp in enumerate(recs):
         rec = Record.load(rp)

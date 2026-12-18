@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import Sequence
 from dataclasses import asdict, replace
+from pathlib import Path
 
 from rai.config import ConfigError, load_config, setup_logging
 from rai.data import budget
@@ -61,6 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--overwrite", action="store_true")
     cr = sub.add_parser("credits", help="print dataset credits (attribution) grouped by dataset")
     cr.add_argument("dataset", nargs="?")
+    sp = sub.add_parser("splits", help="dedup all processed records by shape, assign splits")
+    sp.add_argument("--report", type=Path, help="write per-record results as JSON")
     v = sub.add_parser("validate", help="check processed records; exit 1 on errors")
     v.add_argument("dataset", nargs="?")
     return p
@@ -105,6 +108,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.cmd == "credits":
         print(credits_text(cfg, args.dataset))
+        return 0
+
+    if args.cmd == "splits":
+        from rai.data.dedup import run as dedup_run
+
+        res = dedup_run(cfg)
+        if args.report:
+            args.report.write_text(json.dumps(res, indent=1), encoding="utf-8")
+        counts: dict[str, int] = {}
+        for r in res.values():
+            counts[str(r["split"])] = counts.get(str(r["split"]), 0) + 1
+        print(f"{len(res)} records, {len({r['group'] for r in res.values()})} groups, {counts}")
         return 0
 
     if args.cmd == "validate":
