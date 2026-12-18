@@ -5,18 +5,14 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 1. *(no action)* **OmniObject3D: blocked: no access.** OpenXLab does not work from India (your
    message, 2026-12-16) and the Drive mirror is over quota. Dropped for now; T003 now uses DTU MVS
    and Stanford-ORB instead (no accounts).
-2. **T008b, dataset access (two separate asks):**
-   - **Fantastic Breaks** (real broken/complete scan pairs): the licence is unclear. Neither the
-     project page (terascale-all-sensing-research-studio.github.io/FantasticBreaks) nor its Drive
-     folder (one 8.24 GB zip) states a licence or terms. Not downloaded. Options: ask the authors
-     for terms, or tell me to skip it.
-   - **ShapeNetCore** is gated on Hugging Face: your account plus a form (name, advisor/PI,
-     institution); non-commercial research only. If you request access, I can use an HF token
-     from `HF_TOKEN` (never committed).
+2. *(no action)* **T008b: deferred: licence/gated** (your message, 2026-12-18). Fantastic Breaks
+   states no licence (project page and Drive folder); ShapeNetCore is gated on Hugging Face
+   (account + form, non-commercial). Neither is downloaded. Revisit if the authors publish terms
+   or you request ShapeNet access.
 3. *(optional)* **NVIDIA driver update to R580+** would allow COLMAP 4.x (built with CUDA 13.2).
    Driver is still 560.94 (checked again 2026-12-18 after your update), so COLMAP stays at 3.12.6
    and the COLMAP 4.x DTU comparison is not run.
-4. *(optional)* **Page file:** `C:\pagefile.sys` (6.4 GB) is still on C:, not on D:.
+4. *(done)* **Page file** is on D: (`D:\pagefile.sys`, verified by you after a restart, 2026-12-18).
 5. *(info)* **Python 3.11 was partly uninstalled** during the C: cleanup (`python.exe` and DLLs
    gone from `AppData\Local\Programs\Python\Python311`). The project venv now uses an official
    Python 3.11.9 (nuget.org package) unpacked at `D:\reconstruct-data\tools\python-3.11.9`; nothing
@@ -30,13 +26,13 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13). `ruff` clean, 177 tests pass.
+- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14). `ruff` clean, 185 tests pass.
 - Driver still 560.94 on 2026-12-18 → COLMAP stays 3.12.6; no COLMAP 4.x DTU rerun.
-- GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: is nearly full
-  (page file grows to ~13 GB), so heavy jobs run one at a time and temp files go to D:.
+- GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: has ~16 GB free and
+  the page file is on D:. Heavy jobs run one at a time; temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next by roadmap order: T009 (damage map). T008b (Fantastic Breaks + ShapeNet) is blocked on you.
+- Next by roadmap order: T010 (completion router + symmetry). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
 - Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
@@ -56,6 +52,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T007 | Synthetic damage generator: chip, rim break, missing region, fracture (manifold3d booleans) + scan gaps, labelled separately (original_state / surface / visibility) | [report](experiments/2026-12-18-damage-synth-gso.md): 100 GSO samples (5 per object), 0 failed, 126 MB, ~5 min. 18/20 meshes watertight after welding; 2 get open cuts (no fracture surface). 240° camera gap → 27–36 % unobserved area, never labelled as damage |
 | T005b | Mat benchmark: robust GT reference scale (`umeyama_robust`, column `cam_outliers`); `--rescore-colmap` re-scores from cached cameras | [A3 report](experiments/2026-12-18-mat-scale-a3.md): Black_Forest +16.30 % → +0.13 % (3 COLMAP cameras ~910 mm off had biased the reference; the mat fit had already rejected them). COLMAP A3 abs. scale error median/p90/max 0.08 / 0.17 / 0.36 %. [A4 report](experiments/2026-12-17-mat-scale.md) summary unchanged. VGGT rows rerun after C: was freed: A4 median 2.74 % (unchanged), A3 5.71 → 5.75 %. OOM retry verified on the GPU (36 → 27 → 20 frames, succeeded) |
 | T008a | Cross-dataset dedup (D2 shape distribution, 4096 points, L1 < 0.03) + splits (assigned split never changes; a group with a test member is all test; new groups hash 80/10/10); `python -m rai.data splits` | [report](experiments/2026-12-18-dedup-splits.md): 69 records → 49 groups; each `gso-video:X` grouped with `gso:X`, no different objects merged (closest different pair L1 0.044; resampling noise ≤ 0.023). All 69 test (all are benchmark objects). T007 samples moved to `derived/gso-damage`; `validate` 0 errors |
+| T009 | Damage map without learning: free-space votes of the cameras (front side only, voxelized scan, ≥ 2 votes = missing, 1 = uncertain, 0 = unobserved); observed points next to a missing place and turned away from it = fractured; `python -m rai.damage map-eval` | [report](experiments/2026-12-18-damage-map.md), 100 T007 samples: observable missing points → missing 1.00 (median), all missing → missing 0.89 (the rest unobserved/uncertain, never seen); unobserved → missing 0.00; fracture precision 0.66, recall 0.28; false damage verdict 2/20 undamaged samples (thin overhangs). 185 tests |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -119,6 +116,17 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - T006: scorer thresholds were not tuned on ground truth; where it does worse than a fixed method
   (GSO sparse rig, Stanford-ORB) the reports say so.
 
+- T009: a camera votes only for the front side of a query surface. Without it, the 3-voxel blind
+  spot at the end of each ray (needed so a hole's own rim does not block it) let cameras see
+  through thin parts: 20/20 undamaged samples were called damaged. Cost: missing → missing 1.00 →
+  0.89, the lost points being back-facing to every camera (unobserved is the honest answer).
+- T009: fractured = within 3 voxels of a missing point and |cos| of the normals < 0.7, chosen on a
+  grid over all 100 samples (precision 0.36 → 0.66, recall 0.42 → 0.28): a false fracture label
+  misleads completion more than a missed one. Roughness (surface variation) rejected (AUC ≈ 0.5
+  on the fracture kind) and removed.
+- T009: symmetry moved to T010, where completion geometry exists to compare against. The damage
+  map is not wired into `rai.pipeline` yet (needs completion query points).
+
 ## Known problems
 - Dedup uses D2, a weak descriptor with a thin margin (0.023 noise vs 0.042 closest different pair).
 - COLMAP is not deterministic across runs on GPU: a rerun of Stanford-ORB changed which objects
@@ -146,3 +154,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   sanity check belongs in the ensemble scorer (T006).
 - Machine has only ~8 GB free commit (RAM + page file) while other apps run; large model loads must
   stream weights (done for VGGT).
+- T009 damage map: hidden surfaces closer than 3 voxels to the lip or wall that hides them are
+  still called missing (Surface Saver ring 0.25, toaster 0.13 of unobserved points); both false
+  damage verdicts come from this. Fracture recall is low (0.28) and missing_region with a 240° gap
+  has fracture precision 0.03. Tested on synthetic damage only (no licensed real set).

@@ -10,8 +10,8 @@ and recorded in `RAI_DATA_ROOT/registry.json`. Nothing here is assumed.
 | DTU MVS 2014 (15 scans) | Real-image reconstruction benchmark, structured-light GT points, official metric (citeware) | 1 |
 | Stanford-ORB (14 objects, 1 scene each) | Real handheld captures + masks + scanned meshes (MIT; scale unknown) | 1 |
 | OmniObject3D (subset) | **Blocked: no access** (OpenXLab unavailable from India; Drive mirror over quota) | — |
-| Fantastic Breaks | Real broken objects with restorations: real-damage test set | 1 |
-| ShapeNet (subset) | Shape-completion benchmark comparable with PoinTr papers | 1 |
+| Fantastic Breaks | Real broken objects with restorations: real-damage test set. **Deferred: licence/gated** (no licence stated) | 1 |
+| ShapeNet (subset) | Shape-completion benchmark comparable with PoinTr papers. **Deferred: licence/gated** (HF gated, non-commercial) | 1 |
 | SkullBreak / SkullFix | Medical pack: cranial implant completion | 1 (small) |
 | CO3D v2 (10–20 categories) | Casual real phone video inputs | 2 |
 | MVImgNet (subset) | Breadth of real object videos | 2 |
