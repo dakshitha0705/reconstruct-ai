@@ -27,11 +27,12 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
    `cd ai && .venv\Scripts\python -m rai.pipeline run <video.mp4>`. Only rendered videos are tested so far.
 8. *(optional, free)* **Colab free-tier** run (T4) for larger generative models needs your Google
    login. Hunyuan3D-2mv: you said to use it (2026-12-19); T012c evaluates it.
-9. *(before T015 uses the database)* **Fix two values in `.env`** (moved there from `.env.example`
-   on 2026-12-19; `.env.example` now has only the names): `SUPABASE_URL` should be the bare
-   project URL (no `/rest/v1/`), and in `SUPABASE_DB_URL` the password must have no `[ ]` and its
-   `@` must be written `%40`. *(optional)* Rotate the service-role key and DB password: they
-   appeared in a tool output in this session.
+9. **Supabase project region and `.env` pooler host.** The project answers on the Tokyo pooler
+   (`aws-0-ap-northeast-1.pooler.supabase.com`), not Mumbai (`ap-south-1`, which says "tenant not
+   found"). T015's migrations were applied through the Tokyo host given in memory; `.env` still
+   names the Mumbai host, so change it there (the backend will need it). If the project should be
+   in Mumbai, it must be recreated there (region can't be changed); the migrations re-apply in one
+   command. *(optional)* Rotate the service-role key: it appeared in a tool output on 2026-12-19.
 
 ## Current state
 - Release: v0.1 in progress
@@ -41,7 +42,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   the page file is on D:. Heavy jobs run one at a time; temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next: T012c (Hunyuan3D-2mv, licence accepted by you 2026-12-19), then T015 (Supabase project created by you; keys in the gitignored `.env`), T016. T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
+- Next: T012c (Hunyuan3D-2mv, licence accepted by you 2026-12-19; eval rerun overnight), then T016. T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
 - Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
@@ -69,6 +70,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T013 | Watertight solids: observed + fill points, flat ground cap on the mat, screened Poisson, voxel rebuild from ray-cast occupancy when Poisson is not closed (reported not watertight if occupancy is unreliable); per-vertex `source` in GLB (`_SOURCE`); `python -m rai.completion mesh-eval`; pipeline writes `solid.glb` with the mat | [report](experiments/2026-12-19-solids.md): watertight 89/100 observed-only (all failures are 240° gap scans: 11/50); observed points within 0.38 tol of the solid (p95, every sample); median F@tol 0.844 tune / 0.884 test; router fill adds median +0.002–0.003 F (better on 30/46). Predicted vertices (cap, interpolation, fills) are 0.31–0.49 on the true surface. 202 tests |
 | T014 | Backend: `backend/` (`rai_backend`): FastAPI (`/health`, `/jobs`), Postgres `jobs` table claimed with `FOR UPDATE SKIP LOCKED`, heartbeats + stale requeue, worker `python -m rai_backend.worker`; job sources must be inside the upload root; tests on an embedded Postgres 16 (`pgserver`, Apache-2.0) | [report](experiments/2026-12-19-backend-e2e.md): real run API → queue → GPU worker → pipeline on the rendered whey video, done in 42 s. Found: the pipeline solid wrapped background (480 mm wide for a 122 mm tub; 75 % of points are background), so `--solid` is now opt-in and experimental; T013b added. 14 backend tests |
 | T013b | Object isolation before solids: VGGT cross-view depth check (≥ 2 other views agree within 1 %) + SAM 2.1-small silhouette vote (prompt from the mat frame) + small-component removal; pipeline solid now **on by default** (`--no-solid`), isolation on (`--no-isolate`), masks in `masks/` | [report](experiments/2026-12-19-object-isolation.md): rendered mat videos, solid extent vs. GT with both filters: Whey (VGGT) 123.5 × 122.8 × 173.7 vs 122 × 122 × 169 mm (no filter: 480 × 478 × 334), TZX (VGGT) 108 × 294 × 152 vs 107 × 293 × 146 (no filter: 518 × 510 × 403); default pipeline (COLMAP chosen) within 4.4 % on every axis on both; TZX model box 392 → 294 mm. Neither filter alone fixes VGGT. 6 new tests (+1 GPU) |
+| T015 | Supabase schema: versioned SQL migrations (`database/migrations`, runner `python -m rai_backend.migrate`, advisory lock, one transaction, `schema_migrations`); 15 app tables with RLS on all (owner-only; jobs read-only to owners; categories/domain packs readable); private Storage buckets `captures`/`artifacts` with own-folder policies; signed upload/download URLs via `rai_backend.storage`; local tests stub `auth`/`storage` on plain Postgres | Applied to the real project 2026-12-19: 16 tables, RLS on every one, both buckets private, 4 storage policies; rerun applies nothing. Live checks (`pytest -m network tests/test_supabase_live.py`): signed upload → signed download returns the same bytes; the anon key reads no table rows and lists no objects. 31 backend tests (+2 network) |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -204,6 +206,11 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   (old pytest temp folders, pip cache) before downloading Hunyuan3D-2mv (4.9 GB) and SAM 2.
 - 2026-12-19: `diffusers` (for Hunyuan) pinned to 0.39.0 with `huggingface-hub` 0.36.2: the latest
   diffusers pulled huggingface-hub 2.x, which `transformers` 4.57 rejects.
+- 2026-12-19 (T015): plain SQL migrations + a 40-line runner instead of the Supabase CLI or
+  Alembic: no new tool or Docker, and the same files run on the test Postgres (with `auth`/`storage`
+  stubs) and on Supabase. Large files live only in Storage, reached by signed URLs minted with the
+  service-role key on the server; Storage policies also limit signed-in users to their own
+  `<user id>/` folder. The live checks are `network`-marked and skip without the Supabase env.
 
 ## Known problems
 - Dedup uses D2, a weak descriptor with a thin margin (0.023 noise vs 0.042 closest different pair).
