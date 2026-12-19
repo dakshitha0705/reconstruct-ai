@@ -1,4 +1,7 @@
-"""Evaluate the completion router (T010) on the synthetic damage samples (T007).
+"""Evaluate the completion router (T010, T011) on the synthetic damage samples (T007).
+
+Strategies scored per sample: symmetry, and with a predictor the learned strategy (PoinTr) in two
+variants: ``learned:pointr`` fills only ``missing`` places, ``learned:pointr-all`` every gap place.
 
 The router runs with no confidence threshold, so every sample gets a proposal, and the
 threshold and the fill gap (GAPS) can be chosen afterwards: on the objects of the ``tune`` half
@@ -15,15 +18,25 @@ import csv
 import hashlib
 import json
 import statistics
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 import trimesh
 from scipy.spatial import cKDTree
 
-from rai.completion.router import GAP_FACTOR, complete, detect
+from rai.completion.router import (
+    GAP_FACTOR,
+    MIN_SYMMETRY_SUPPORT,
+    Detection,
+    Proposal,
+    complete,
+    detect,
+    propose_learned,
+)
 from rai.completion.symmetry import TOL_REL
 from rai.damage.evaluate import _sample
+from rai.damage.map import occupancy
 from rai.geometry.io import load_glb
 
 N_GT = 100_000
@@ -47,13 +60,20 @@ def _near(tree: cKDTree | None, q: np.ndarray, tol: float) -> np.ndarray:
 GAPS = (1.0, 2.0)
 
 
-def evaluate_sample(d: Path) -> list[dict[str, object]]:
-    """One row per fill gap setting (detection runs once)."""
+def evaluate_sample(d: Path, predictor: Callable[[np.ndarray], np.ndarray] | None = None,
+                    symmetry: bool = True) -> list[dict[str, object]]:
+    """One row per strategy and fill gap (detection and prediction run once). With
+    ``symmetry=False`` only the learned rows are computed (they need just the scan's occupancy)."""
     lab = np.load(d / "labels.npz")
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
     orig, dmg = load_glb(d / "original.glb"), load_glb(d / "damaged.glb")
     pts, cams = lab["observed_points"].astype(float), lab["cameras"].astype(float)
-    det = detect(pts, cams)
+    ground = float(pts[:, 2].min())
+    if symmetry:
+        det = detect(pts, cams)
+    else:
+        det = Detection(occupancy(pts), np.empty((0, 3)),
+                        float(np.linalg.norm(np.ptp(pts, 0))) * TOL_REL, [])
     tol = float(np.linalg.norm(np.ptp(orig.vertices, 0))) * TOL_REL
     gt = cKDTree(np.asarray(trimesh.sample.sample_surface(orig, N_GT, seed=0)[0]))
     removed, _ = _sample(orig, np.flatnonzero(lab["original_state"] == 1), N_EVAL)
@@ -62,14 +82,11 @@ def evaluate_sample(d: Path) -> list[dict[str, object]]:
     def frac(x: np.ndarray) -> float | str:
         return float(x.mean()) if len(x) else ""
 
-    rows = []
-    for gap in GAPS:
-        # no threshold: every sample gets a proposal; the sweep filters by its confidence
-        r = complete(pts, cams, det, 0.0, gap=gap, ground_z=float(pts[:, 2].min()))
+    def row(r: Proposal, gap: float) -> dict[str, object]:
         on = _near(gt, r.points, tol)
         prop = cKDTree(r.points) if len(r.points) else None
         c = r.counts()
-        rows.append({
+        return {
             "object": d.parent.name, "sample": d.name, "half": half(d.parent.name),
             "kind": meta["spec"]["kind"], "gap": meta["spec"]["gap_deg"] > 0, "fill_gap": gap,
             "strategy": r.strategy, "confidence": round(r.confidence, 4),
@@ -80,16 +97,43 @@ def evaluate_sample(d: Path) -> list[dict[str, object]]:
             "removed_coverage": frac(_near(prop, removed, tol)),
             "unseen_coverage": frac(_near(prop, unseen, tol)),
             "params": json.dumps({k: v for k, v in r.params.items() if k != "candidates"}),
-        })
+        }
+
+    # no threshold: every sample gets a proposal; the tables filter by its confidence
+    rows = [row(complete(pts, cams, det, 0.0, gap=g, ground_z=ground), g)
+            for g in GAPS] if symmetry else []
+    if predictor is not None:
+        # one vote at the smallest gap with every state; the variants are subsets of it
+        base = propose_learned(pts, cams, det, predictor(pts), GAPS[0], ground, (0, 1, 2))
+        dist = cKDTree(pts).query(base.points)[0] if len(base.points) else np.empty(0)
+        for g in GAPS:
+            for name, states in (("learned:pointr", (1,)), ("learned:pointr-all", (0, 1, 2))):
+                k = (dist > g * det.tol) & np.isin(base.absent, states)
+                rows.append(row(Proposal(name, base.points[k], base.normals[k], base.absent[k],
+                                         base.confidence, {"gap": g, "states": list(states)}),
+                                g))
     return rows
 
 
-def run(root: Path, out_csv: Path) -> list[dict[str, object]]:
+def run(root: Path, out_csv: Path, predictor: Callable[[np.ndarray], np.ndarray] | None = None,
+        symmetry_csv: Path | None = None) -> list[dict[str, object]]:
+    """``symmetry_csv``: take the symmetry rows from an earlier run instead of recomputing them."""
+    old: dict[tuple[str, str], list[dict[str, object]]] = {}
+    if symmetry_csv is not None:
+        with symmetry_csv.open(encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                if r["strategy"].startswith("symmetry"):
+                    old.setdefault((r["object"], r["sample"]), []).append(r)
     rows = []
     for lp in sorted(root.glob("*/*/labels.npz")):
-        rows += evaluate_sample(lp.parent)
-        print(f"{lp.parent.parent.name}/{lp.parent.name}: conf {rows[-1]['confidence']}, "
-              f"precision by gap {[r['precision'] for r in rows[-len(GAPS):]]}", flush=True)
+        key = (lp.parent.parent.name, lp.parent.name)
+        if symmetry_csv is not None and key not in old:
+            raise ValueError(f"{key} has no symmetry rows in {symmetry_csv}")
+        rs = old.get(key, []) + evaluate_sample(lp.parent, predictor, symmetry_csv is None)
+        rows += rs
+        print(f"{lp.parent.parent.name}/{lp.parent.name}: "
+              + ", ".join(f"{r['strategy']}@{r['fill_gap']} conf {r['confidence']} "
+                          f"prec {r['precision']}" for r in rs), flush=True)
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     with out_csv.open("w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=FIELDS)
@@ -98,15 +142,24 @@ def run(root: Path, out_csv: Path) -> list[dict[str, object]]:
     return rows
 
 
+def _of(rows: list[dict[str, object]], family: str) -> list[dict[str, object]]:
+    """Rows of one strategy family: ``symmetry`` (any kind) or an exact learned name."""
+    return [r for r in rows if str(r["strategy"]).split(":")[0] == family
+            or r["strategy"] == family]
+
+
 def _med(rows: list[dict[str, object]], key: str) -> str:
     v = [float(r[key]) for r in rows if r[key] != ""]
     return f"{statistics.median(v):.2f}" if v else "-"
 
 
-def sweep_markdown(rows: list[dict[str, object]], thresholds: tuple[float, ...] = (
-        0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95)) -> str:
+def sweep_markdown(rows: list[dict[str, object]], family: str = "symmetry",
+                   thresholds: tuple[float, ...] = (0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95)
+                   ) -> str:
     """Per fill gap, threshold and half: samples routed, median precision and coverages."""
-    L = ["| fill gap | threshold | half | routed | precision | removed coverage | "
+    rows = _of(rows, family)
+    L = [f"**{family}**", "",
+         "| fill gap | threshold | half | routed | precision | removed coverage | "
          "unseen coverage |", "|---|---|---|---|---|---|---|"]
     for g in GAPS:
         for t in thresholds:
@@ -119,15 +172,18 @@ def sweep_markdown(rows: list[dict[str, object]], thresholds: tuple[float, ...] 
     return "\n".join(L) + "\n"
 
 
-def kinds_markdown(rows: list[dict[str, object]], threshold: float, h: str = "test") -> str:
-    L = [f"| kind | gap | routed (>= {threshold:.2f}) | precision | precision on missing | "
+def kinds_markdown(rows: list[dict[str, object]], threshold: float, h: str = "test",
+                   family: str = "symmetry", fill_gap: float = GAP_FACTOR) -> str:
+    rows = _of(rows, family)
+    L = [f"**{family}**, fill gap {fill_gap:g}, {h} half", "",
+         f"| kind | gap | routed (>= {threshold:.2f}) | precision | precision on missing | "
          "precision on unobserved | removed coverage | unseen coverage |",
          "|---|---|---|---|---|---|---|---|"]
     for kind in ("chip", "rim_break", "missing_region", "fracture", "none"):
         for gap in (False, True):
             rs = [r for r in rows if r["half"] == h and r["kind"] == kind
                   and str(r["gap"]) in (str(gap), str(gap).lower())
-                  and float(r["fill_gap"]) == GAP_FACTOR]
+                  and float(r["fill_gap"]) == fill_gap]
             if not rs:
                 continue
             ok = [r for r in rs if float(r["confidence"]) >= threshold]
@@ -135,4 +191,39 @@ def kinds_markdown(rows: list[dict[str, object]], threshold: float, h: str = "te
                      + " | ".join(_med(ok, k) for k in (
                          "precision", "precision_missing", "precision_unobserved",
                          "removed_coverage", "unseen_coverage")) + " |")
+    return "\n".join(L) + "\n"
+
+
+def router_markdown(rows: list[dict[str, object]], learned: str, thresholds: tuple[float, ...],
+                    fill_gap: float = GAP_FACTOR, sym_min: float = MIN_SYMMETRY_SUPPORT) -> str:
+    """The router as shipped: symmetry at ``sym_min``, else ``learned`` at each threshold, else
+    ask. Per half: samples by outcome, and medians over the routed samples (undamaged excluded
+    from coverage, which they have none of)."""
+    by: dict[tuple[str, str], dict[str, dict[str, object]]] = {}
+    for r in rows:
+        if float(r["fill_gap"]) == fill_gap:
+            fam = "symmetry" if str(r["strategy"]).startswith("symmetry") else r["strategy"]
+            by.setdefault((r["object"], r["sample"]), {})[fam] = r
+    L = [f"**router** (symmetry >= {sym_min:.2f}, then {learned}), fill gap {fill_gap:g}", "",
+         "| learned threshold | half | symmetry | learned | ask | precision | removed coverage |"
+         " undamaged with a fill |", "|---|---|---|---|---|---|---|---|"]
+    for t in thresholds:
+        for h in ("tune", "test"):
+            picked, n_s, n_l, n_a, bad = [], 0, 0, 0, 0
+            for s in by.values():
+                sym, lrn = s.get("symmetry"), s.get(learned)
+                if sym is None or sym["half"] != h:
+                    continue
+                if float(sym["confidence"]) >= sym_min:
+                    r, n_s = sym, n_s + 1
+                elif lrn is not None and float(lrn["confidence"]) >= t:
+                    r, n_l = lrn, n_l + 1
+                else:
+                    n_a += 1
+                    continue
+                picked.append(r)
+                bad += r["kind"] == "none" and int(r["n_proposed"]) > 0
+            dmg = [r for r in picked if r["kind"] != "none"]
+            L.append(f"| {t:.2f} | {h} | {n_s} | {n_l} | {n_a} | {_med(dmg, 'precision')} | "
+                     f"{_med(dmg, 'removed_coverage')} | {bad} |")
     return "\n".join(L) + "\n"

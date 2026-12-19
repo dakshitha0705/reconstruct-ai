@@ -1,7 +1,9 @@
 """Completion router (T010): propose geometry for the parts the scan does not cover.
 
-Strategies run in order (symmetry now; learned T011, generative T012 later). The first proposal
-whose confidence clears its threshold wins; otherwise the result asks the user, with the reason.
+Strategies run in order: symmetry, then learned if one is passed in (T011: PoinTr, off by default
+because it did not help, see its report), generative (T012) later.
+The first proposal whose confidence clears its threshold wins; otherwise the result asks the user,
+with the reason.
 Proposed points only fill gaps: observed points are never moved or dropped (CLAUDE.md rule 2),
 every proposed point is ``source = predicted``, and each carries the damage-map state (T009) of
 the place it fills. The symmetry strategy fills only ``missing`` places (seen empty).
@@ -9,6 +11,7 @@ the place it fills. The symmetry strategy fills only ``missing`` places (seen em
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -45,6 +48,13 @@ N_VISIBLE, N_VIS_CAMS = 1000, 24  # points and cameras for that re-scoring (one 
 # A symmetry that maps the gap onto itself (e.g. a mirror through a bite) is real but fills
 # nothing; the next candidate is tried. Fewer proposed points than this count as nothing.
 MIN_FILL_POINTS = 20
+# Learned proposals are trusted when at least this share of the predicted points that land where a
+# camera could see match observed surface. Not validated: with PoinTr (ShapeNet-55) the agreement
+# was ~0.9-1.0 on nearly every sample and no threshold made its fills trustworthy on the tune half
+# (T011 report), so ``route`` runs no learned strategy unless one is passed in.
+MIN_LEARNED_AGREEMENT = 0.9
+# States the learned strategy may fill (indices into ABSENT_STATES): missing only, as symmetry.
+LEARNED_STATES = (1,)
 
 
 @dataclass
@@ -77,6 +87,17 @@ def oriented_normals(points: np.ndarray, cameras: np.ndarray) -> np.ndarray:
     return n
 
 
+def _vis_cams(cameras: np.ndarray) -> np.ndarray:
+    return cameras[np.linspace(0, len(cameras) - 1, min(len(cameras), N_VIS_CAMS)).astype(int)]
+
+
+def _agree(q: np.ndarray, nq: np.ndarray, tree: cKDTree, cams: np.ndarray, occ: Occupancy,
+           tol: float) -> tuple[int, int]:
+    """(points within tol of the scan, points a camera could see) among ``q``."""
+    vis = free_space_votes(q, nq, cams, occ) > 0
+    return int((tree.query(q[vis], distance_upper_bound=tol)[0] <= tol).sum()), int(vis.sum())
+
+
 def visible_support(sym: Symmetry, points: np.ndarray, normals: np.ndarray, cameras: np.ndarray,
                     occ: Occupancy, tol: float) -> float:
     """Support counting only transformed points that land where a camera could see: those that
@@ -84,14 +105,11 @@ def visible_support(sym: Symmetry, points: np.ndarray, normals: np.ndarray, came
     rng = np.random.default_rng(0)
     idx = rng.choice(len(points), min(len(points), N_VISIBLE), replace=False)
     p, n = points[idx], normals[idx]
-    cams = cameras[np.linspace(0, len(cameras) - 1, min(len(cameras), N_VIS_CAMS)).astype(int)]
-    tree = cKDTree(points)
+    cams, tree = _vis_cams(cameras), cKDTree(points)
     hit, seen = 0, 0
     for t in sym.transforms:
-        q, nq = apply(t, p), n @ t[:3, :3].T
-        vis = free_space_votes(q, nq, cams, occ) > 0
-        hit += int(((tree.query(q[vis], distance_upper_bound=tol)[0]) <= tol).sum())
-        seen += int(vis.sum())
+        h, s = _agree(apply(t, p), n @ t[:3, :3].T, tree, cams, occ, tol)
+        hit, seen = hit + h, seen + s
     return hit / seen if seen else 0.0
 
 
@@ -158,20 +176,51 @@ def complete(points: np.ndarray, cameras: np.ndarray, det: Detection, min_suppor
     return first
 
 
+def propose_learned(points: np.ndarray, cameras: np.ndarray, det: Detection, pred: np.ndarray,
+                    gap: float = GAP_FACTOR, ground_z: float | None = None,
+                    states: tuple[int, ...] = LEARNED_STATES,
+                    name: str = "learned:pointr") -> Proposal:
+    """Proposal from a network's predicted points: confidence = visible agreement of all of them
+    with the scan; kept = those at least ``gap`` tolerances from the scan, in ``states``."""
+    p, cams = np.asarray(points, float), np.asarray(cameras, float)
+    q = np.asarray(pred, float)
+    qn = point_normals(q, q)
+    out = ((q - q.mean(0)) * qn).sum(1) < 0
+    qn[out] *= -1  # outward from the predicted shape's centre
+    h, s = _agree(q, qn, cKDTree(p), _vis_cams(cams), det.occ, det.tol)
+    conf = h / s if s else 0.0
+    keep = cKDTree(p).query(q)[0] > gap * det.tol
+    if ground_z is not None:
+        keep &= q[:, 2] >= ground_z
+    q, qn = q[keep], qn[keep]
+    absent = classify_absent(free_space_votes(q, qn, cams, det.occ))
+    k = np.isin(absent, states)
+    return Proposal(name, q[k], qn[k], absent[k], conf,
+                    {"gap": gap, "states": [ABSENT_STATES[i] for i in states]})
+
+
 def route(points: np.ndarray, cameras: np.ndarray, ground_z: float | None = None,
-          min_support: float = MIN_SYMMETRY_SUPPORT) -> Proposal | AskUser:
+          min_support: float = MIN_SYMMETRY_SUPPORT,
+          learned: Callable[[np.ndarray], np.ndarray] | None = None,
+          min_agreement: float = MIN_LEARNED_AGREEMENT) -> Proposal | AskUser:
     """``points``: observed cloud (metres); ``cameras``: camera centres; ``ground_z``: height of
-    the surface the object stands on (no proposed point below it), if known.
+    the surface the object stands on (no proposed point below it), if known; ``learned``: a
+    completion network, observed points -> predicted points (e.g. ``rai.completion.learned``).
 
     Call it only for an object judged damaged (damage map or user): on undamaged objects a mirror
     image landing in seen-empty space looks like a hole, and the fill is wrong (T010 report)."""
     det = detect(points, cameras)
     r = complete(points, cameras, det, min_support, ground_z=ground_z)
-    if r is None:
-        top = max((v for v, _ in det.scored), default=0.0)
-        return AskUser(f"no symmetry found (best support {top:.2f} < {min_support:.2f}); "
-                       "mark the missing part or choose a completion", det.summary())
-    return r
+    if r is not None:
+        return r
+    top = max((v for v, _ in det.scored), default=0.0)
+    reason = f"no symmetry found (best support {top:.2f} < {min_support:.2f})"
+    if learned is not None:
+        r = propose_learned(points, cameras, det, learned(points), ground_z=ground_z)
+        if r.confidence >= min_agreement:
+            return r
+        reason += f"; learned completion agrees {r.confidence:.2f} < {min_agreement:.2f}"
+    return AskUser(reason + "; mark the missing part or choose a completion", det.summary())
 
 
 def _plain(x: object) -> object:
