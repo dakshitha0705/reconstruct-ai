@@ -5,12 +5,14 @@ video or image folder
   -> reconstruction with every available method (COLMAP, VGGT, VGGT + BA)
   -> GT-free choice of one result (``rai.ensemble.scorer``, T006)
   -> metric scale + Z-up world frame from the ChArUco mat, A4 or A3 (``rai.calibration``, T005)
-  -> point-cloud GLB, every point ``source = observed`` (CLAUDE.md rule 2), plus a report.
+  -> point-cloud GLB, every point ``source = observed`` (CLAUDE.md rule 2), plus a report
+  -> with the mat: a watertight solid GLB (``rai.geometry.mesh``, T013) whose vertices carry
+     ``source``: observed within one tolerance of an observed point, predicted elsewhere (the
+     unseen bottom on the mat, surface interpolated across holes).
 
 Nothing is invented when a stage fails: no trustworthy reconstruction means no model ("ask for
 more captures"); no mat means the model is written in the method's arbitrary frame and scale,
-and the report says so. The output is the observed point cloud, not a surface mesh: a surface
-fitted over gaps would be predicted geometry, which belongs to the completion stage.
+and the report says so, and no solid is made (the bottom fill needs the mat plane).
 """
 
 from __future__ import annotations
@@ -275,8 +277,37 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
                          {"units": units, "frame": frame, "method": best.method,
                           "scale_source": "ChArUco mat" if al is not None else "none",
                           "capture": source.name})
+    if al is not None:  # the ground cap needs the mat plane
+        stages["solid"] = write_solid(out_dir / "solid.glb", pts, al.apply(np.array(
+            [best.camera_centers[i] for i in sorted(best.camera_centers)], float)))
     return finish("ok", f"{best.method} reconstruction, "
                   + ("metric scale from the mat" if al is not None else "scale unknown"), model)
+
+
+SOLID_MAX_POINTS = 200_000
+
+
+def write_solid(path: Path, pts: np.ndarray, cams: np.ndarray) -> dict[str, object]:
+    """Watertight solid of the observed points in the mat frame (T013), per-vertex source. A
+    failure is reported, not raised: model.glb stands on its own."""
+    from rai.completion.router import oriented_normals
+    from rai.completion.symmetry import TOL_REL
+    from rai.geometry.io import save_glb
+    from rai.geometry.mesh import build_solid
+
+    try:
+        if len(pts) > SOLID_MAX_POINTS:
+            pts = pts[np.random.default_rng(0).choice(len(pts), SOLID_MAX_POINTS, replace=False)]
+        tol = float(np.linalg.norm(np.ptp(pts, 0))) * TOL_REL
+        s = build_solid(pts, oriented_normals(pts, cams), None, None, 0.0, tol)
+        save_glb(path, s.mesh.vertices, s.mesh.faces, source=s.source,
+                 extras={"units": "m", "frame": "mat", "route": s.route})
+    except Exception as exc:  # noqa: BLE001 - reported in the run report
+        return {"ok": False, "message": f"solid failed: {exc}"}
+    return {"ok": True, "path": path.name, "watertight": s.watertight, "route": s.route,
+            "vertices": len(s.mesh.vertices),
+            "predicted_share": round(float(np.mean(s.source == "predicted")), 3),
+            "volume_cm3": round(float(s.mesh.volume) * 1e6, 1) if s.watertight else None}
 
 
 def report_markdown(rep: dict[str, object]) -> str:
@@ -323,9 +354,22 @@ def report_markdown(rep: dict[str, object]) -> str:
               f"- Units: {m['units']}; frame: {m['frame']}",
               f"- Bounding box of the points: {ext} {m['bbox_units']} (observed points; any "
               "background left after the crop is included)", ""]
+    if "solid" in st:
+        so = st["solid"]
+        if so["ok"]:
+            L += ["## Solid", "", f"- `{so['path']}`: {so['vertices']} vertices, "
+                  f"{'watertight' if so['watertight'] else 'NOT watertight'} "
+                  f"(route: {so['route']})"
+                  + (f", volume {so['volume_cm3']} cm³" if so["volume_cm3"] is not None else ""),
+                  f"- {so['predicted_share'] * 100:.0f} % of vertices are predicted (more than "
+                  "one tolerance from any observed point: the unseen bottom, filled flat on the "
+                  "mat, and surface interpolated across holes). Measurements there are "
+                  "hypothetical.", ""]
+        else:
+            L += ["## Solid", "", f"- {so['message']}", ""]
     L += ["## Limitations", "",
-          "- Point cloud only: no surface mesh, no completion of unseen parts (those would be "
-          "predicted geometry).",
+          "- No completion of damaged or unseen parts beyond the flat bottom and hole "
+          "interpolation in the solid (labelled predicted).",
           "- Without object masks the reconstruction contains background; with the mat, points "
           "outside the region above it are removed, without the mat nothing is removed.",
           "- No ground truth: quality is judged only by agreement between methods "

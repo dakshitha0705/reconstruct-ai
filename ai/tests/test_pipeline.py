@@ -12,7 +12,7 @@ from rai.calibration.board import load_board
 from rai.calibration.synth import mat_renderer
 from rai.data.render import Camera as Cam
 from rai.data.render import MeshRenderer, intrinsics, look_at, render_scene
-from rai.geometry.io import load_point_cloud_glb
+from rai.geometry.io import load_glb, load_point_cloud_glb, mesh_source
 from rai.pipeline.run import PipelineSettings, run_pipeline
 from rai.recon.base import ReconInput, ReconOutput, Reconstructor, write_points
 
@@ -112,6 +112,15 @@ def test_capture_to_metric_glb_with_observed_points(capture, tmp_path):
     assert abs(pts[:, 2].max() - BOX[2]) < 0.002
     assert (tmp_path / "report.md").read_text(encoding="utf-8").count("A4 mat") >= 1
     assert len(list((tmp_path / "frames").glob("*.jpg"))) == st["frames"]["used"]
+    # T013: a watertight solid of the box in the mat frame; its unseen base is predicted
+    assert st["solid"]["ok"] and st["solid"]["watertight"], st["solid"]
+    solid = load_glb(tmp_path / "solid.glb")
+    src = mesh_source(solid)
+    assert abs(solid.volume - np.prod(BOX)) / np.prod(BOX) < 0.15
+    base = (solid.vertices[:, 2] < 0.002) & (np.abs(solid.vertices[:, 0]) < BOX[0] / 4) \
+        & (np.abs(solid.vertices[:, 1]) < BOX[1] / 4)
+    assert base.sum() > 10 and set(src[base]) == {"predicted"}
+    assert np.mean(src[solid.vertices[:, 2] > 0.02] == "observed") > 0.9
 
 
 @pytest.mark.parametrize("case", ["contradiction", "all_failed"])

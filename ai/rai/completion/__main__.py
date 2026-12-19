@@ -1,6 +1,8 @@
 """``python -m rai.completion eval --out results.csv [--samples DIR] [--report table.md]
 [--learned] [--generative] [--retrieval] [--symmetry-from earlier.csv]`` (T010-T012b)
 ``python -m rai.completion index [--limit N]``: build the GSO retrieval index (T012b)
+``python -m rai.completion mesh-eval --out solids.csv [--samples DIR] [--report table.md]``: solids
+with per-vertex source, observed-only vs router-completed (T013)
 
 Runs the completion router on the T007 synthetic damage samples with no confidence threshold and
 scores each proposal against the original mesh; the report sweeps the threshold per half.
@@ -32,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="also score retrieval from the GSO index (CPU; run `index` first)")
     ix = sub.add_parser("index", help="T012b: index GSO shapes for retrieval (mesh only, ~0.3 GB)")
     ix.add_argument("--limit", type=int, help="index at most N more objects")
+    me = sub.add_parser("mesh-eval", help="T013: mesh observed-only vs completed samples")
+    me.add_argument("--samples", type=Path, help="default RAI_DATA_ROOT/derived/gso-damage")
+    me.add_argument("--out", type=Path, required=True, help="results CSV")
+    me.add_argument("--report", type=Path, help="also write the summary table (markdown)")
     args = p.parse_args(argv)
     try:
         cfg = load_config()
@@ -46,6 +52,18 @@ def main(argv: list[str] | None = None) -> int:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
         n = retrieval.build_index(cfg, limit=args.limit)
         print(f"indexed {n} new objects into {retrieval.index_dir(cfg.data_root)}")
+        return 0
+    if args.cmd == "mesh-eval":
+        from rai.completion import mesh_eval
+
+        rows = mesh_eval.run(args.samples or cfg.data_root / "derived" / "gso-damage", args.out)
+        if not rows:
+            print("no samples found (expected <samples>/<object>/<sample>/labels.npz)")
+            return 2
+        table = mesh_eval.markdown(rows)
+        if args.report:
+            args.report.write_text(table, encoding="utf-8")
+        print(table)
         return 0
     from rai.completion.evaluate import kinds_markdown, router_markdown, run, sweep_markdown
     from rai.completion.router import MIN_LEARNED_AGREEMENT, MIN_SYMMETRY_SUPPORT
