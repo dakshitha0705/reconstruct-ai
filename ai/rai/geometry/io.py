@@ -36,16 +36,42 @@ def save_glb(
     faces: np.ndarray,
     uv: np.ndarray | None = None,
     texture: Image.Image | None = None,
+    source: np.ndarray | str | None = None,
+    extras: dict | None = None,
 ) -> None:
-    """Write a mesh given in the internal Z-up frame as a spec-compliant (Y-up) GLB."""
+    """Write a mesh given in the internal Z-up frame as a spec-compliant (Y-up) GLB.
+
+    ``source`` (one label or one per vertex, from SOURCE_LABELS) is written as the float32
+    vertex attribute ``_SOURCE`` (the label's index; trimesh pads byte attributes to VEC4) with
+    the legend in ``asset.extras``, as for point clouds. ``extras`` also goes to ``asset.extras``.
+    """
     if (uv is None) != (texture is None):
         raise ValueError("uv and texture must be given together")
     visual = trimesh.visual.TextureVisuals(uv=np.asarray(uv), image=texture) \
         if texture is not None else None
     mesh = trimesh.Trimesh(vertices=zup_to_yup(vertices), faces=np.asarray(faces),
                            visual=visual, process=False)
+    info = dict(extras or {})
+    if source is not None:
+        mesh.vertex_attributes["_SOURCE"] = _source_codes(source, len(mesh.vertices)) \
+            .astype(np.float32)
+        info.update(source_labels=list(SOURCE_LABELS), source_attribute="_SOURCE")
+
+    def add_extras(tree: dict) -> None:
+        if info:
+            tree.setdefault("asset", {}).setdefault("extras", {}).update(info)
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    mesh.export(path, file_type="glb")
+    Path(path).write_bytes(trimesh.exchange.gltf.export_glb(
+        trimesh.Scene(mesh), tree_postprocessor=add_extras))
+
+
+def mesh_source(mesh: trimesh.Trimesh) -> np.ndarray | None:
+    """Per-vertex source labels of a mesh read by :func:`load_glb`, or None if it has none."""
+    codes = getattr(mesh, "vertex_attributes", {}).get("_SOURCE")
+    if codes is None:
+        return None
+    return np.array(SOURCE_LABELS, dtype=object)[np.rint(np.asarray(codes)).astype(int).ravel()]
 
 
 def load_glb(path: Path) -> trimesh.Trimesh:
@@ -65,6 +91,16 @@ SOURCE_LABELS = ("observed", "predicted", "user_edited")
 _GLB_MAGIC, _CHUNK_JSON, _CHUNK_BIN = 0x46546C67, 0x4E4F534A, 0x004E4942
 
 
+def _source_codes(source: np.ndarray | str, n: int) -> np.ndarray:
+    labels = np.full(n, source, dtype=object) if isinstance(source, str) else np.asarray(source)
+    if len(labels) != n:
+        raise ValueError("source labels and points/vertices differ in length")
+    unknown = set(labels.tolist()) - set(SOURCE_LABELS)
+    if unknown:
+        raise ValueError(f"unknown source label(s) {sorted(unknown)}; use {SOURCE_LABELS}")
+    return np.array([SOURCE_LABELS.index(s) for s in labels.tolist()], np.uint8)
+
+
 def _pad4(b: bytes, fill: bytes) -> bytes:
     return b + fill * ((4 - len(b) % 4) % 4)
 
@@ -82,13 +118,8 @@ def save_point_cloud_glb(path: Path, points: np.ndarray, colors: np.ndarray | No
     n = len(pts)
     if n == 0:
         raise ValueError("no points to write")
-    labels = np.full(n, source, dtype=object) if isinstance(source, str) else np.asarray(source)
-    if len(labels) != n:
-        raise ValueError("source labels and points differ in length")
-    unknown = set(labels.tolist()) - set(SOURCE_LABELS)
-    if unknown:
-        raise ValueError(f"unknown source label(s) {sorted(unknown)}; use {SOURCE_LABELS}")
-    codes = np.array([SOURCE_LABELS.index(s) for s in labels.tolist()], np.uint8)
+    labels = source
+    codes = _source_codes(labels, n)
     blobs = [pts.tobytes()]
     attrs = {"POSITION": 0}
     accessors: list[dict] = [{"bufferView": 0, "componentType": 5126, "count": n, "type": "VEC3",

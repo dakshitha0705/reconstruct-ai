@@ -33,13 +33,13 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14), T010 (#15), T011 (#16), T012 (#17), T012b (#18). `ruff` clean, 198 tests pass (GPU and network tests run separately; the T012 GPU test passes).
+- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14), T010 (#15), T011 (#16), T012 (#17), T012b (#18), T013 (#19). `ruff` clean, 202 tests pass (GPU and network tests run separately; the T012 GPU test passes).
 - Driver still 560.94 on 2026-12-18 → COLMAP stays 3.12.6; no COLMAP 4.x DTU rerun.
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: has ~16 GB free and
   the page file is on D:. Heavy jobs run one at a time; temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next by roadmap order: T013 (merge + meshing + watertight solid, per-vertex `source`). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
+- Next by roadmap order: v0.3 backend, T014 (FastAPI skeleton, Postgres job queue, GPU worker). T015 needs your Supabase project. T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
 - Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
@@ -64,6 +64,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T011 | Learned completion baseline: PoinTr (MIT code, ShapeNet-55 weights treated as non-commercial) loaded with pure-torch stand-ins for its CUDA ops; router step after symmetry; `python -m rai.completion eval --learned` | [report](experiments/2026-12-19-learned-completion.md): **does not help, off by default.** Its confidence is ≥ 0.93 on 90/100 samples, but its gap points are 0.02 precise on the tune half (0.33 on the test half). Behind symmetry it drops tune-half router precision from 1.00 to 0.13–0.35. Cause: the checkpoint completes only in the complete shape's frame (sphere: 2122 gap points vs 0 with the partial normalized). 192 tests |
 | T012 | Generative completion, free models only (user, 2026-12-19): TripoSR (MIT code + weights, 2.3 GB VRAM) generates a shape from the largest-silhouette view, registered to the scan by two-sided similarity ICP from 48 starts; router step after symmetry; `python -m rai.completion eval --generative` | [report](experiments/2026-12-19-generative-completion.md): **does not help, off by default.** Gap precision at fill gap 2: median 0.02 tune / 0.09 test. Its confidence is meaningful (≥ 0.8: median precision 0.60, < 0.7: 0.01) but only 15/80 damaged samples reach it. Behind symmetry at 0.85 on the tune half: +2 routed, precision/coverage unchanged (1.00 / 0.42), undamaged wrong fills 3 → 4. 195 tests |
 | T012b | Retrieval completion: index of all 1030 GSO shapes (CC-BY 4.0; mesh only via HTTP Range, 222 MB); size filter + D2 rank, rigid one-sided ICP of the top 8, best fit wins; sample's own object and same-shape duplicates excluded; `python -m rai.completion index`, `eval --retrieval` | [report](experiments/2026-12-19-retrieval-completion.md): **helps on shoes only, off by default.** Confidence ≥ 0.8: median precision 0.85 (< 0.5: 0.02). Behind symmetry at 0.80 (tune): +10 routed, precision 0.99, coverage 0.42 → 0.50, undamaged wrong fills 3 → 5; 10 of the 12 samples it takes over are shoes. Test half: 1 damaged sample routed, precision 0.42. 198 tests |
+| T013 | Watertight solids: observed + fill points, flat ground cap on the mat, screened Poisson, voxel rebuild from ray-cast occupancy when Poisson is not closed (reported not watertight if occupancy is unreliable); per-vertex `source` in GLB (`_SOURCE`); `python -m rai.completion mesh-eval`; pipeline writes `solid.glb` with the mat | [report](experiments/2026-12-19-solids.md): watertight 89/100 observed-only (all failures are 240° gap scans: 11/50); observed points within 0.38 tol of the solid (p95, every sample); median F@tol 0.844 tune / 0.884 test; router fill adds median +0.002–0.003 F (better on 30/46). Predicted vertices (cap, interpolation, fills) are 0.31–0.49 on the true surface. 202 tests |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -158,6 +159,15 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - T012: TripoSR chosen as the only candidate that is free, fits 8 GB and needs no account or licence
   acceptance. TRELLIS/TRELLIS.2 need 16/24 GB; SAM 3D and Stable Fast 3D are gated; Hunyuan3D-2's
   licence binds you (left in Needs you, not accepted for you). Colab needs your login.
+- T013: a vertex is `observed` only within tol of an observed point; all other surface (fill, ground
+  cap, Poisson interpolation across holes) is `predicted`. Observed points are never moved; the
+  mesh passes within 0.38 tol of them.
+- T013: the ground cap (flat footprint on the mat) is an assumption, labelled predicted. It removed
+  Poisson's balloon through the floor (PEPSI: F 0.73 -> 0.92).
+- T013: when Poisson is not closed, a voxel solid from ray-cast occupancy replaces it; when that
+  occupancy is unreliable, the solid is reported as not watertight instead of being forced closed.
+- T013: the pipeline makes a solid only with the mat (the cap needs the mat plane), from observed
+  points only; completion is not run in the pipeline (router only on objects judged damaged).
 - T012b: retrieval stays out of the default router: its tune-half gain is almost all shoes (a category
   GSO covers densely) and the test half routes one damaged sample, at 0.42. Threshold 0.80 is a tune
   candidate. It is the strategy to revisit with a larger licence-filtered library or real captures.
@@ -210,6 +220,8 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - T011 learned completion: the PoinTr ShapeNet-55 checkpoint only completes partial clouds given
   in the complete shape's normalized frame, which a scan cannot provide. Making it useful would
   need fine-tuning on scan-like partials (needs licensed training data).
+- T013 solids: sparse scans (240° gap) fail to close in 11/50 cases. Floating background points in
+  real captures would be meshed (pipeline solid tested on a rendered box only).
 - T012b retrieval completion: D2 dedup misses same-product re-scans (Retail_Leadership_Summit
   matched its twin), so exclusion is imperfect. Retrieved geometry is CC-BY and will need
   attribution in outputs once wired in (Library.info carries it).

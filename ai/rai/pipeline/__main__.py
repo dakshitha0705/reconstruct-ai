@@ -44,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"report: {Path(res.out_dir) / 'report.md'}")
     if res.model_path:
         print(f"model:  {res.model_path}")
+    solid = res.report.get("stages", {}).get("solid", {})
+    if solid.get("ok"):
+        print(f"solid:  {Path(res.out_dir) / solid['path']}")
     return res.exit_code
 
 
