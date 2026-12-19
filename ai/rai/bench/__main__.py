@@ -137,6 +137,13 @@ def main(argv: list[str] | None = None) -> int:
     pc = sub.add_parser("pipeline-check", help="T006b: pipeline model.glb vs. mat-video GT")
     pc.add_argument("--model", type=Path, required=True)
     pc.add_argument("--gt", type=Path, required=True)
+    iso = sub.add_parser("isolation", help="T013b: object isolation variants on mat videos")
+    iso.add_argument("--video", type=Path, action="append", required=True,
+                     help="mat-video folder (capture.mp4 + gt_on_mat.ply)")
+    iso.add_argument("--colmap-from", default="pipeline",
+                     help="pipeline subfolder of each video whose COLMAP result is reused")
+    iso.add_argument("--variants", default="all")
+    iso.add_argument("--out", type=Path, required=True, help="output folder (runs + CSV)")
     dd = sub.add_parser("dtu-diag", help="T006a: decompose DTU official scores of finished runs")
     dd.add_argument("--methods", default="vggt,vggt_ba,colmap")
     dd.add_argument("--views", default="49")
@@ -155,6 +162,15 @@ def main(argv: list[str] | None = None) -> int:
         from rai.bench.mat_video import compare_to_gt
 
         print(_json.dumps(compare_to_gt(args.model, args.gt), indent=1))
+        return 0
+    if args.cmd == "isolation":
+        from rai.bench import isolation
+
+        rows = []
+        for v in args.video:
+            rows += isolation.run(v, args.out, v / args.colmap_from,
+                                  None if args.variants == "all" else args.variants.split(","))
+        isolation.write(rows, args.out / "isolation.csv")
         return 0
     if args.cmd == "dtu-diag":
         from rai.bench.dtu_diag import run as dtu_diag_run

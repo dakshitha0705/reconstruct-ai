@@ -138,6 +138,39 @@ def intrinsics_to_original(K: np.ndarray, width: int, height: int) -> np.ndarray
     return out
 
 
+DEPTH_REL_TOL = 0.01  # cross-view depth agreement: within 1 % of the other view's depth
+
+
+def consistent_views(world: np.ndarray, depth: np.ndarray, extrinsics: np.ndarray,
+                     intrinsics: np.ndarray, rel_tol: float = DEPTH_REL_TOL) -> np.ndarray:
+    """(S, H, W) count of *other* views whose depth map agrees with each pixel's 3D point:
+    the point projects inside view j, in front of it, and its depth there is within
+    ``rel_tol`` of view j's depth at that (nearest) pixel. ``world``: (S, H, W, 3) points,
+    ``depth``: (S, H, W); cameras world-to-camera (S, 3, 4) and (S, 3, 3) in depth-map pixels
+    (the MVS geometric-consistency test, as in COLMAP's fusion, on depth only)."""
+    import torch
+
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    S, H, W = depth.shape
+    P = torch.as_tensor(world, dtype=torch.float32, device=dev).reshape(S, -1, 3)
+    D = torch.as_tensor(depth, dtype=torch.float32, device=dev)
+    E = torch.as_tensor(extrinsics, dtype=torch.float32, device=dev)
+    K = torch.as_tensor(intrinsics, dtype=torch.float32, device=dev)
+    count = torch.zeros(S, H * W, dtype=torch.int16, device=dev)
+    own = torch.arange(S, device=dev)
+    for j in range(S):
+        pc = P @ E[j, :, :3].T + E[j, :, 3]
+        z = pc[..., 2]
+        uvw = pc @ K[j].T
+        u = torch.round(uvw[..., 0] / z.clamp(min=1e-9)).long()
+        v = torch.round(uvw[..., 1] / z.clamp(min=1e-9)).long()
+        ok = (z > 0) & (u >= 0) & (u < W) & (v >= 0) & (v < H) & (own != j)[:, None]
+        dj = D[j][v.clamp(0, H - 1), u.clamp(0, W - 1)]
+        ok &= (z - dj).abs() <= rel_tol * dj
+        count += ok.to(torch.int16)
+    return count.reshape(S, H, W).cpu().numpy()
+
+
 @dataclass
 class VggtPrediction:
     used: list[int]  # input indices VGGT ran on
@@ -162,12 +195,15 @@ class VggtReconstructor(Reconstructor):
     _shared = None  # loaded model, shared by all instances (vggt and vggt_ba) in a process
 
     def __init__(self, cache_dir: str | Path | None = None, conf_percentile: float = 50.0,
-                 max_frames: int | None = None) -> None:
+                 max_frames: int | None = None, min_consistent: int = 0) -> None:
         root = os.environ.get("RAI_DATA_ROOT", "")
         self.cache_dir = Path(cache_dir) if cache_dir else (
             Path(root) / "models" / "hf" if root else None)
         self.conf_percentile = conf_percentile
         self.max_frames = max_frames
+        # T013b: keep a pixel's point only if at least this many other views' depth maps agree
+        # with it (0 = off, the benchmark setting)
+        self.min_consistent = min_consistent
         self._model = None
 
     def weights_path(self) -> Path | None:
@@ -363,6 +399,15 @@ class VggtReconstructor(Reconstructor):
         thresh = float(np.percentile(conf[keep], self.conf_percentile))
         keep &= conf >= thresh
         out.notes.update(conf_percentile=self.conf_percentile, conf_threshold=thresh)
+        if self.min_consistent > 0:
+            n_ok = consistent_views(world, pred.depth * depth_scale, extr, intr)
+            before = int(keep.sum())
+            keep &= n_ok >= self.min_consistent
+            out.notes.update(min_consistent=self.min_consistent,
+                             consistency_kept=f"{int(keep.sum())}/{before}")
+            if not keep.any():
+                out.reason = "no points passed the cross-view depth check"
+                return False
         out.camera_centers = {i: camera_center(extr[j]).tolist()
                               for j, i in enumerate(pred.used)}
         w, h = pred.orig_size

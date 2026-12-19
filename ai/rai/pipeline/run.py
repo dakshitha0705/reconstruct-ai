@@ -6,7 +6,9 @@ video or image folder
   -> GT-free choice of one result (``rai.ensemble.scorer``, T006)
   -> metric scale + Z-up world frame from the ChArUco mat, A4 or A3 (``rai.calibration``, T005)
   -> point-cloud GLB, every point ``source = observed`` (CLAUDE.md rule 2), plus a report
-  -> optional (``solid``, experimental), with the mat: a watertight solid GLB
+  -> object isolation, with the mat: SAM 2 silhouette vote + small-component removal
+     (``rai.geometry.isolate``, T013b); VGGT points also pass a cross-view depth check
+  -> with the mat (``solid``, on by default since T013b): a watertight solid GLB
      (``rai.geometry.mesh``, T013) whose vertices carry ``source``: observed within one
      tolerance of an observed point, predicted elsewhere (the unseen bottom on the mat, surface
      interpolated across holes).
@@ -55,10 +57,14 @@ class PipelineSettings:
     # VGGT frames: the benchmarks' setting. The free-VRAM formula allows ~31 on this 8 GB GPU,
     # but Windows does not hand out all reported free memory (31 frames ran out of memory).
     vggt_frames: int = 28
-    # T013 solid from the observed points. Off by default: on the rendered whey video (T014 run)
-    # 75 % of the points are background around the object, and the solid wrapped them (480 mm
-    # wide for a 122 mm tub). Needs object isolation first.
-    solid: bool = False
+    # T013 solid from the observed points. On since T013b: with isolation, the solid of both
+    # rendered mat videos is within 5 % of the true size on every axis (without it: 480 mm wide
+    # for a 122 mm tub). docs/experiments/2026-12-19-object-isolation.md
+    solid: bool = True
+    # T013b: drop background points with SAM 2 masks (silhouette vote; needs the mat)
+    isolate: bool = True
+    # T013b: VGGT keeps a pixel's point only if this many other views' depth maps agree (0 = off)
+    vggt_min_consistent: int = 2
 
     def __post_init__(self) -> None:
         unknown = set(self.methods) - set(METHODS)
@@ -89,7 +95,7 @@ def default_reconstructors(names: tuple[str, ...], s: PipelineSettings
     from rai.recon.vggt import VggtReconstructor
     from rai.recon.vggt_ba import VggtBaReconstructor
 
-    vggt = VggtReconstructor(max_frames=s.vggt_frames)
+    vggt = VggtReconstructor(max_frames=s.vggt_frames, min_consistent=s.vggt_min_consistent)
     colmap = ColmapReconstructor(max_dense_images=s.colmap_dense_refs or None)
     all_: dict[str, Reconstructor] = {"colmap": colmap, "vggt": vggt,
                                       "vggt_ba": VggtBaReconstructor(vggt=vggt)}
@@ -184,6 +190,43 @@ def scale_with_mat(out: ReconOutput, images: list[Path], mode: str
                        f"fit RMS {al.rms_mm:.2f} mm")
 
 
+def isolate_object(pts: np.ndarray, out: ReconOutput, images: list[Path], al: MatAlignment,
+                   board: BoardConfig, mask_dir: Path) -> tuple[np.ndarray, dict[str, object]]:
+    """(keep mask, report) from the SAM 2 silhouette vote (rai.geometry.isolate). Reports, not
+    raises: if SAM 2 is unavailable or fails, every point is kept and the report says why."""
+    from rai.config import load_config
+    from rai.geometry import isolate as iso
+
+    keep_all = np.ones(len(pts), bool)
+    root = load_config(validate=False).data_root
+    ok, why = iso.available(root)
+    if not ok:
+        return keep_all, {"ok": False, "message": f"not run: {why}"}
+    try:
+        idx = sorted(out.cameras)
+        cams = [iso.to_mat_frame(np.asarray(out.cameras[i]["K"]),
+                                 np.asarray(out.cameras[i]["T_world_cam"]),
+                                 al.sim3.scale, al.sim3.R, al.sim3.t) for i in idx]
+        rgbs = [cv2.cvtColor(cv2.imread(str(images[i])), cv2.COLOR_BGR2RGB) for i in idx]
+        w, h = board.size_mm
+        corners = np.array([[sx * w / 2000, sy * h / 2000, 0.0]
+                            for sx in (-1, 1) for sy in (-1, 1)])
+        res, masks = iso.isolate(pts, rgbs, cams, corners, iso.load_predictor(root))
+    except Exception as exc:  # noqa: BLE001 - reported in the run report
+        log.exception("isolation failed")
+        return keep_all, {"ok": False, "message": f"failed: {exc!r}"}
+    mask_dir.mkdir(parents=True, exist_ok=True)
+    for i, m in zip(idx, masks, strict=True):
+        if m is not None:
+            cv2.imwrite(str(mask_dir / f"{Path(images[i]).stem}.png"), m.astype(np.uint8) * 255)
+    info: dict[str, object] = {"ok": "skipped" not in res.notes, "masks": f"{res.n_masks}/"
+                               f"{res.n_frames}", "kept": f"{int(res.keep.sum())}/{len(pts)}"}
+    info["message"] = res.notes.get("skipped", "SAM 2 silhouette vote")
+    if res.prompt is not None:
+        info["prompt_m"] = np.round(res.prompt, 4).tolist()
+    return res.keep, info
+
+
 def crop_above_mat(pts: np.ndarray, board: BoardConfig) -> np.ndarray:
     w, h = board.size_mm
     r = np.hypot(w, h) / 1000.0
@@ -268,6 +311,12 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
     stages["scale"] = mat_info
     if len(pts) == 0:
         return finish("no_reconstruction", "no points left after cropping to the mat")
+    if s.isolate and al is not None and board is not None:
+        keep, stages["isolation"] = isolate_object(pts, best, images, al, board,
+                                                   out_dir / "masks")
+        pts, rgb = pts[keep], (rgb[keep] if rgb is not None else None)
+        if len(pts) == 0:
+            return finish("no_reconstruction", "no points left after isolating the object")
 
     # 5. outputs
     extents = (pts.max(0) - pts.min(0))
@@ -352,6 +401,14 @@ def report_markdown(rep: dict[str, object]) -> str:
             L += ["**Scale unknown:** the model is in the reconstruction's own units. "
                   "Place the object on the printed ChArUco mat (A4, or A3 for objects over "
                   "about 25 cm) to get millimetres.", ""]
+    if "isolation" in st:
+        iso = st["isolation"]
+        L += ["## Object isolation", ""]
+        if iso["ok"]:
+            L += [f"- {iso['message']}: masks in {iso['masks']} frames; kept {iso['kept']} points "
+                  "(inside the object mask in most frames that see them). Masks: `masks/`.", ""]
+        else:
+            L += [f"- Not applied ({iso['message']}); background points may remain.", ""]
     if "model" in st:
         m = st["model"]
         ext = " x ".join(str(e) for e in m["bbox_extent"])
@@ -370,9 +427,8 @@ def report_markdown(rep: dict[str, object]) -> str:
                   "one tolerance from any observed point: the unseen bottom, filled flat on the "
                   "mat, and surface interpolated across holes). Measurements there are "
                   "hypothetical.",
-                  "- **Experimental:** background points left after the mat crop are meshed "
-                  "into the solid as if they were the object; its size and volume are only "
-                  "meaningful for a clean, isolated scan.", ""]
+                  "- Built from the isolated points: if isolation was not applied, or left "
+                  "background (check `masks/`), the solid includes it.", ""]
         else:
             L += ["## Solid", "", f"- {so['message']}", ""]
     L += ["## Limitations", "",
