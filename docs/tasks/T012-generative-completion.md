@@ -17,7 +17,7 @@ on.
   - TripoSR at a pinned commit, with scikit-image standing in for the compiled marching cubes;
   - preprocessing as in the authors' `run.py`;
   - view choice: the capture view with the largest silhouette;
-  - a two-sided similarity ICP from 192 starting rotations to register the generated mesh to the
+  - a two-sided similarity ICP from 48 starting rotations to register the generated mesh to the
     scan.
 - Router and eval: the registered surface goes through the same proposal step as the learned
   strategy (fill gap, damage-map states, visible agreement as confidence).

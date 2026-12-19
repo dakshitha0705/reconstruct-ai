@@ -183,7 +183,10 @@ def propose_learned(points: np.ndarray, cameras: np.ndarray, det: Detection, pre
     """Proposal from a network's predicted points: confidence = visible agreement of all of them
     with the scan; kept = those at least ``gap`` tolerances from the scan, in ``states``."""
     p, cams = np.asarray(points, float), np.asarray(cameras, float)
-    q = np.asarray(pred, float)
+    q = np.asarray(pred, float).reshape(-1, 3)
+    if len(q) == 0:  # e.g. retrieval found no library shape of the right size
+        return Proposal(name, q, q.copy(), np.empty(0, int), 0.0,
+                        {"gap": gap, "states": [ABSENT_STATES[i] for i in states]})
     qn = point_normals(q, q)
     out = ((q - q.mean(0)) * qn).sum(1) < 0
     qn[out] *= -1  # outward from the predicted shape's centre

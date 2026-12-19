@@ -21,11 +21,13 @@ class HttpRangeFile(io.RawIOBase):
 
     def __init__(self, url: str, timeout: float = 120.0) -> None:
         self.url, self.timeout, self.pos = url, timeout, 0
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
+        # A 1-byte ranged GET rather than HEAD: Gazebo Fuel answers HEAD with 405.
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Range": "bytes=0-0"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            if r.headers.get("Accept-Ranges", "").lower() != "bytes":
+            total = r.headers.get("Content-Range", "").rpartition("/")[2]
+            if r.status != 206 or not total.isdigit():
                 raise OSError(f"server does not support byte ranges: {url}")
-            self.size = int(r.headers["Content-Length"])
+            self.size = int(total)
             self.url = r.url  # after redirects
         self._cache: dict[int, bytes] = {}
         self._span: tuple[int, bytes] | None = None  # prefetched contiguous range

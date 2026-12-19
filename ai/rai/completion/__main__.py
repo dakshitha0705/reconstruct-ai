@@ -1,5 +1,6 @@
 """``python -m rai.completion eval --out results.csv [--samples DIR] [--report table.md]
-[--learned] [--generative] [--symmetry-from earlier.csv]`` (T010-T012)
+[--learned] [--generative] [--retrieval] [--symmetry-from earlier.csv]`` (T010-T012b)
+``python -m rai.completion index [--limit N]``: build the GSO retrieval index (T012b)
 
 Runs the completion router on the T007 synthetic damage samples with no confidence threshold and
 scores each proposal against the original mesh; the report sweeps the threshold per half.
@@ -27,12 +28,25 @@ def main(argv: list[str] | None = None) -> int:
                    help="also score the generative strategy (TripoSR, GPU)")
     e.add_argument("--symmetry-from", type=Path,
                    help="reuse the symmetry rows of an earlier results CSV")
+    e.add_argument("--retrieval", action="store_true",
+                   help="also score retrieval from the GSO index (CPU; run `index` first)")
+    ix = sub.add_parser("index", help="T012b: index GSO shapes for retrieval (mesh only, ~0.3 GB)")
+    ix.add_argument("--limit", type=int, help="index at most N more objects")
     args = p.parse_args(argv)
     try:
         cfg = load_config()
     except ConfigError as exc:
         print(f"config error: {exc}")
         return 2
+    if args.cmd == "index":
+        import logging
+
+        from rai.completion import retrieval
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+        n = retrieval.build_index(cfg, limit=args.limit)
+        print(f"indexed {n} new objects into {retrieval.index_dir(cfg.data_root)}")
+        return 0
     from rai.completion.evaluate import kinds_markdown, router_markdown, run, sweep_markdown
     from rai.completion.router import MIN_LEARNED_AGREEMENT, MIN_SYMMETRY_SUPPORT
 
@@ -55,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         tsr = generative.load_model(cfg.data_root)
         predictors["generative:triposr"] = lambda d, p, c: generative.predict_sample(d, p, c, tsr)
+    if args.retrieval:
+        from rai.completion import retrieval
+
+        lib = retrieval.Library.load(retrieval.index_dir(cfg.data_root))
+        predictors["retrieval:gso"] = lambda d, p, c: retrieval.predict_sample(d, p, c, lib)
     rows = run(args.samples or cfg.data_root / "derived" / "gso-damage", args.out, predictors,
                args.symmetry_from)
     if not rows:
