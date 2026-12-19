@@ -1,5 +1,6 @@
 """``python -m rai.completion eval --out results.csv [--samples DIR] [--report table.md]
 [--learned] [--generative] [--retrieval] [--symmetry-from earlier.csv]`` (T010-T012b)
+(``--hunyuan``: T012c)
 ``python -m rai.completion index [--limit N]``: build the GSO retrieval index (T012b)
 ``python -m rai.completion mesh-eval --out solids.csv [--samples DIR] [--report table.md]``: solids
 with per-vertex source, observed-only vs router-completed (T013)
@@ -28,6 +29,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="also score the learned strategy (PoinTr ShapeNet-55, GPU)")
     e.add_argument("--generative", action="store_true",
                    help="also score the generative strategy (TripoSR, GPU)")
+    e.add_argument("--hunyuan", action="store_true",
+                   help="also score Hunyuan3D-2mv (multi-view generative, GPU, ~3 min/sample)")
     e.add_argument("--symmetry-from", type=Path,
                    help="reuse the symmetry rows of an earlier results CSV")
     e.add_argument("--retrieval", action="store_true",
@@ -87,6 +90,15 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         tsr = generative.load_model(cfg.data_root)
         predictors["generative:triposr"] = lambda d, p, c: generative.predict_sample(d, p, c, tsr)
+    if args.hunyuan:
+        from rai.completion import hunyuan
+
+        ok, why = hunyuan.available(cfg.data_root)
+        if not ok:
+            print(f"hunyuan strategy unavailable: {why}")
+            return 2
+        hy = hunyuan.load_pipeline(cfg.data_root)
+        predictors["generative:hunyuan3d-2mv"] = lambda d, p, c: hunyuan.predict_sample(d, p, c, hy)
     if args.retrieval:
         from rai.completion import retrieval
 

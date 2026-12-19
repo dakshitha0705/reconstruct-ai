@@ -34,7 +34,10 @@ WEIGHTS_REVISION = "3a761b539b29fe4ff64714813aa9560fd66f5de0"
 SUBFOLDER = "hunyuan3d-dit-v2-mv"
 LICENSE = "Tencent Hunyuan 3D 2.0 Community License (code and weights)"
 VIEWS = ("front", "left", "back", "right")
-LEFT_SIGN = 1  # azimuth step from 'front' to 'left' (+1 = counter-clockwise seen from above)
+# azimuth step from 'front' to 'left' (+1 = counter-clockwise seen from above): the authors'
+# assets/example_mv_images show the object's own left side in 'left.png'. On 3 asymmetric
+# samples the registration fit could not tell +1 from -1 (0.93/0.95, 0.88/0.88, 0.76/0.73).
+LEFT_SIGN = 1
 AZ_TOL = 8.0  # degrees: a rig camera this close to a wanted azimuth counts as that view
 STEPS, GUIDANCE, OCTREE, CHUNKS, SEED = 30, 5.0, 256, 20000, 12345  # README mv example,
 # except octree 256 (380 there): marching cubes on 256^3 is enough for ~2 mm on a 25 cm object
@@ -57,8 +60,17 @@ def available(data_root: Path) -> tuple[bool, str]:
     return True, ""
 
 
+class _Unused(types.ModuleType):
+    """pymeshlab stand-in: names exist (type hints read them at import), nothing works."""
+
+    def __getattr__(self, name: str) -> type:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return type(name, (), {})
+
+
 def _install_stand_ins(root: Path) -> None:
-    sys.modules.setdefault("pymeshlab", types.ModuleType("pymeshlab"))  # imported, not used
+    sys.modules.setdefault("pymeshlab", _Unused("pymeshlab"))  # imported, not used
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
@@ -73,8 +85,10 @@ def load_pipeline(data_root: Path, device: str = "cuda"):
     if not ok:
         raise FileNotFoundError(why)
     _install_stand_ins(code_dir(data_root))
-    from hy3dgen.shapegen.pipelines import Hunyuan3DDiTFlowMatchingPipeline
-    from hy3dgen.shapegen.utils import instantiate_from_config
+    from hy3dgen.shapegen.pipelines import (
+        Hunyuan3DDiTFlowMatchingPipeline,
+        instantiate_from_config,
+    )
 
     wd = weights_dir(data_root)
     config = yaml.safe_load((wd / "config.yaml").read_text(encoding="utf-8"))
@@ -143,8 +157,14 @@ def predict_sample(d: Path, observed: np.ndarray, cameras: np.ndarray, pipe,
     and return N_POINTS registered surface points."""
     from PIL import Image
 
-    from rai.completion.generative import (FOV, N_POINTS, PICK_RES, VIEW_RES, register,
-                                           registered_points)
+    from rai.completion.generative import (
+        FOV,
+        N_POINTS,
+        PICK_RES,
+        VIEW_RES,
+        register,
+        registered_points,
+    )
     from rai.completion.symmetry import TOL_REL
     from rai.data.render import Camera, MeshRenderer, intrinsics, look_at
     from rai.geometry.io import load_glb
