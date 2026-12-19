@@ -25,16 +25,21 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
    `scripts/calibration/charuco_mat_A4.pdf` (or `_A3.pdf` for objects over ~25 cm) at 100 %, stand the
    object on it, film 2 slow turns at two heights, then run
    `cd ai && .venv\Scripts\python -m rai.pipeline run <video.mp4>`. Only rendered videos are tested so far.
+8. *(optional, free)* **More generative models (T012).** Only TripoSR (MIT) was tried. Two free
+   options need you: **Hunyuan3D-2mv** (multi-view, fits 8 GB) needs you to accept the Tencent
+   community licence (territory excludes EU/UK/South Korea, > 1M monthly-user clause, outputs may
+   not train other models, indemnity); a **Colab free-tier** run (T4) needs your Google login.
+   Neither is paid. Say if you want either; otherwise generative completion stays off.
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14), T010 (#15), T011 (#16). `ruff` clean, 192 tests pass (+1 GPU test).
+- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14), T010 (#15), T011 (#16), T012 (#17). `ruff` clean, 195 tests pass (GPU and network tests run separately; the T012 GPU test passes).
 - Driver still 560.94 on 2026-12-18 → COLMAP stays 3.12.6; no COLMAP 4.x DTU rerun.
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: has ~16 GB free and
   the page file is on D:. Heavy jobs run one at a time; temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next by roadmap order: T012 (generative completion registered to the scan; licence + VRAM check first). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
+- Next by roadmap order: T012b (retrieval completion; licence check of the shape index first), then T013. T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
 - Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
@@ -57,6 +62,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T009 | Damage map without learning: free-space votes of the cameras (front side only, voxelized scan, ≥ 2 votes = missing, 1 = uncertain, 0 = unobserved); observed points next to a missing place and turned away from it = fractured; `python -m rai.damage map-eval` | [report](experiments/2026-12-18-damage-map.md), 100 T007 samples: observable missing points → missing 1.00 (median), all missing → missing 0.89 (the rest unobserved/uncertain, never seen); unobserved → missing 0.00; fracture precision 0.66, recall 0.28; false damage verdict 2/20 undamaged samples (thin overhangs). 185 tests |
 | T010 | Completion router + symmetry strategy: mirror planes and rotation axes detected on the observed points, scored only where a camera could see; the first candidate that fills ≥ 20 points wins, else "ask the user"; fills only places the cameras saw empty, `source = predicted`, observed points untouched; `python -m rai.completion eval` | [report](experiments/2026-12-19-completion-router.md), 100 T007 samples, test half (7 objects) at fill gap 2, threshold 0.9: 24/35 routed, precision 0.99, removed coverage 0.52, unseen coverage 0.00 (never-seen surface left to T011/T012). Undamaged objects: 3/20 still get a wrong fill above the threshold. 189 tests |
 | T011 | Learned completion baseline: PoinTr (MIT code, ShapeNet-55 weights treated as non-commercial) loaded with pure-torch stand-ins for its CUDA ops; router step after symmetry; `python -m rai.completion eval --learned` | [report](experiments/2026-12-19-learned-completion.md): **does not help, off by default.** Its confidence is ≥ 0.93 on 90/100 samples, but its gap points are 0.02 precise on the tune half (0.33 on the test half). Behind symmetry it drops tune-half router precision from 1.00 to 0.13–0.35. Cause: the checkpoint completes only in the complete shape's frame (sphere: 2122 gap points vs 0 with the partial normalized). 192 tests |
+| T012 | Generative completion, free models only (user, 2026-12-19): TripoSR (MIT code + weights, 2.3 GB VRAM) generates a shape from the largest-silhouette view, registered to the scan by two-sided similarity ICP from 192 starts; router step after symmetry; `python -m rai.completion eval --generative` | [report](experiments/2026-12-19-generative-completion.md): **does not help, off by default.** Gap precision at fill gap 2: median 0.02 tune / 0.09 test. Its confidence is meaningful (≥ 0.8: median precision 0.60, < 0.7: 0.01) but only 15/80 damaged samples reach it. Behind symmetry at 0.85 on the tune half: +2 routed, precision/coverage unchanged (1.00 / 0.42), undamaged wrong fills 3 → 4. 195 tests |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -148,6 +154,14 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   undocumented, so it was deleted unevaluated; AdaPoinTr weights are partly unpublished. The two
   downloads (926 MB) exceeded my 500 MB budget estimate (11.4 GB was free); 416 MB is kept.
 
+- T012: TripoSR chosen as the only candidate that is free, fits 8 GB and needs no account or licence
+  acceptance. TRELLIS/TRELLIS.2 need 16/24 GB; SAM 3D and Stable Fast 3D are gated; Hunyuan3D-2's
+  licence binds you (left in Needs you, not accepted for you). Colab needs your login.
+- T012: it stays out of the default router, like PoinTr. Next is retrieval completion (T012b, added
+  to the roadmap per your instruction) before T013.
+- T012: scikit-image marching cubes stands in for `torchmcubes` (no compile); a test checks the axis
+  order. Weights (1.68 GB) at `models/triposr`, pinned by sha256.
+
 ## Known problems
 - Dedup uses D2, a weak descriptor with a thin margin (0.023 noise vs 0.042 closest different pair).
 - COLMAP is not deterministic across runs on GPU: a rerun of Stanford-ORB changed which objects
@@ -186,3 +200,6 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - T011 learned completion: the PoinTr ShapeNet-55 checkpoint only completes partial clouds given
   in the complete shape's normalized frame, which a scan cannot provide. Making it useful would
   need fine-tuning on scan-like partials (needs licensed training data).
+- T012 generative completion: single-view TripoSR invents the hidden side and reproduces damage
+  visible in its input view; it is run on grey untextured renders (off its training distribution).
+  Registration fit is median 0.56. Synthetic data only.

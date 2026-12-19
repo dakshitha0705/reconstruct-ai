@@ -25,7 +25,8 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [x] T009 Damage map: observed / unobserved / missing / fractured (visibility + fracture edges; symmetry moved to T010)
 - [x] T010 Completion router + symmetry strategy
 - [x] T011 Learned completion baseline (PoinTr family) — evaluated; does not help, off by default
-- [ ] T012 Generative completion (TRELLIS.2 / Pixal3D / SAM 3D class) registered to scan, gap-fill only — licence + VRAM check
+- [x] T012 Generative completion (free models only: TripoSR) registered to scan, gap-fill only — evaluated; does not help, off by default
+- [ ] T012b Retrieval completion: nearest licensed shape from an index, registered to the scan, gap-fill only
 - [ ] T013 Merge + meshing + watertight solid; per-vertex `source`; completion benchmark report
 
 ## v0.3 — Backend
