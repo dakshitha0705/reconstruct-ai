@@ -26,7 +26,7 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [x] T010 Completion router + symmetry strategy
 - [x] T011 Learned completion baseline (PoinTr family) — evaluated; does not help, off by default
 - [x] T012 Generative completion (free models only: TripoSR) registered to scan, gap-fill only — evaluated; does not help, off by default
-- [ ] T012b Retrieval completion: nearest licensed shape from an index, registered to the scan, gap-fill only
+- [x] T012b Retrieval completion: nearest GSO shape (CC-BY), registered to the scan, gap-fill only — evaluated; helps on shoes only, off by default
 - [ ] T013 Merge + meshing + watertight solid; per-vertex `source`; completion benchmark report
 
 ## v0.3 — Backend
