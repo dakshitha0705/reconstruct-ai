@@ -18,11 +18,16 @@ def pg_url() -> str:
     srv.cleanup()
 
 
+def reset(url: str) -> None:
+    """Empty database, then all migrations (with the local Supabase stand-ins)."""
+    with queue.connect(url) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS public, auth, storage CASCADE; CREATE SCHEMA public")
+        queue.ensure_schema(conn)
+
+
 @pytest.fixture
 def settings(pg_url: str, tmp_path: Path) -> Settings:
-    with queue.connect(pg_url) as conn:
-        conn.execute("DROP TABLE IF EXISTS jobs")
-        queue.ensure_schema(conn)
+    reset(pg_url)
     (tmp_path / "uploads").mkdir()
     return Settings(database_url=pg_url, upload_root=tmp_path / "uploads",
                     jobs_root=tmp_path / "jobs", max_attempts=2, stale_s=60.0)

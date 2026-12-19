@@ -5,8 +5,8 @@ never get the same job and never wait on each other. While it runs, the worker s
 a running job whose heartbeat is older than ``stale_s`` (its worker died) goes back to the queue,
 or fails once it has used ``max_attempts``.
 
-shortcut: the schema is created here (``ensure_schema``); it moves to versioned migrations under
-``database/`` with the Supabase schema (T015).
+The ``jobs`` table is created by the versioned migrations under ``database/`` (T015,
+``rai_backend.migrate``); ``ensure_schema`` applies any that are pending.
 """
 
 from __future__ import annotations
@@ -20,24 +20,6 @@ from psycopg.types.json import Jsonb
 
 STATUSES = ("queued", "running", "done", "failed")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS jobs (
-    id          bigserial PRIMARY KEY,
-    kind        text NOT NULL,
-    payload     jsonb NOT NULL DEFAULT '{}'::jsonb,
-    status      text NOT NULL DEFAULT 'queued'
-                CHECK (status IN ('queued', 'running', 'done', 'failed')),
-    attempts    integer NOT NULL DEFAULT 0,
-    worker      text,
-    error       text,
-    result      jsonb,
-    created_at  timestamptz NOT NULL DEFAULT now(),
-    started_at  timestamptz,
-    heartbeat   timestamptz,
-    finished_at timestamptz
-);
-CREATE INDEX IF NOT EXISTS jobs_queued ON jobs (created_at) WHERE status = 'queued';
-"""
 
 
 def connect(url: str) -> psycopg.Connection:
@@ -45,7 +27,9 @@ def connect(url: str) -> psycopg.Connection:
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:
-    conn.execute(SCHEMA)
+    from rai_backend.migrate import apply
+
+    apply(conn)
 
 
 def enqueue(conn: psycopg.Connection, kind: str, payload: dict[str, Any]) -> dict[str, Any]:

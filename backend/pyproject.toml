@@ -26,6 +26,8 @@ include = ["rai_backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["network: needs internet access (deselected by default)"]
+addopts = "-m \"not network\""
 
 [tool.ruff]
 line-length = 100
