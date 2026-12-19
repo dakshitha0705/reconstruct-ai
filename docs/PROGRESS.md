@@ -27,12 +27,11 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
    `cd ai && .venv\Scripts\python -m rai.pipeline run <video.mp4>`. Only rendered videos are tested so far.
 8. *(optional, free)* **Colab free-tier** run (T4) for larger generative models needs your Google
    login. Hunyuan3D-2mv was evaluated locally in T012c (off by default).
-9. **Supabase project region and `.env` pooler host.** The project answers on the Tokyo pooler
-   (`aws-0-ap-northeast-1.pooler.supabase.com`), not Mumbai (`ap-south-1`, which says "tenant not
-   found"). T015's migrations were applied through the Tokyo host given in memory; `.env` still
-   names the Mumbai host, so change it there (the backend will need it). If the project should be
-   in Mumbai, it must be recreated there (region can't be changed); the migrations re-apply in one
-   command. *(optional)* Rotate the service-role key: it appeared in a tool output on 2026-12-19.
+9. *(decide when convenient)* **Supabase project region.** The project is in Tokyo
+   (`ap-northeast-1`), not Mumbai; `.env` now uses the Tokyo pooler (fixed by you 2026-12-20). If it
+   should be in Mumbai (lower latency from India), it must be recreated there (the region can't be
+   changed); the migrations re-apply with `python -m rai_backend.migrate`. *(optional)* Rotate the
+   service-role key: it appeared in a tool output on 2026-12-19.
 
 ## Current state
 - Release: v0.1 in progress
