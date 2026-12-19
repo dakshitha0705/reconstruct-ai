@@ -126,14 +126,14 @@ class Registration:
     fit: float  # share of the scan within ``tol`` of the registered generated surface
 
 
-def _umeyama(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+def _umeyama(src: np.ndarray, dst: np.ndarray, scale: bool = True) -> np.ndarray:
     ms, md = src.mean(0), dst.mean(0)
     a, b = src - ms, dst - md
     U, S, Vt = np.linalg.svd(b.T @ a / len(src))
     D = np.eye(3)
     D[2, 2] = np.sign(np.linalg.det(U @ Vt))
     R = U @ D @ Vt
-    s = float((S * np.diag(D)).sum() / (a ** 2).sum(1).mean())
+    s = float((S * np.diag(D)).sum() / (a ** 2).sum(1).mean()) if scale else 1.0
     T = np.eye(4)
     T[:3, :3], T[:3, 3] = s * R, md - s * R @ ms
     return T
@@ -144,7 +144,7 @@ def _apply(T: np.ndarray, p: np.ndarray) -> np.ndarray:
 
 
 def _rotations() -> list[np.ndarray]:
-    """24 proper axis-aligned rotations × 8 turns about the new up axis (45° steps)."""
+    """6 axis-aligned up directions × 8 turns about each (45° steps): 48 starts."""
     out = []
     for up in np.eye(3).tolist() + (-np.eye(3)).tolist():
         up = np.asarray(up)
@@ -161,41 +161,62 @@ def _rotations() -> list[np.ndarray]:
 
 def register(mesh: trimesh.Trimesh, observed: np.ndarray, tol: float, n: int = 4000,
              iters: int = 40, keep: float = 0.8, seed: int = 0) -> Registration:
+    """:func:`register_points` on samples of ``mesh`` (``n`` to fit, 50k to score)."""
+    return register_points(np.asarray(trimesh.sample.sample_surface(mesh, n, seed=seed)[0]),
+                           np.asarray(trimesh.sample.sample_surface(mesh, 50000, seed=seed)[0]),
+                           observed, tol, n, iters, keep, seed)
+
+
+def register_points(src: np.ndarray, dense: np.ndarray, observed: np.ndarray, tol: float,
+                    n: int = 4000, iters: int = 40, keep: float = 0.8, seed: int = 0,
+                    starts: list[np.ndarray] | None = None, scale: bool = True,
+                    by_fit: bool = False, two_sided: bool = True) -> Registration:
     """Two-sided similarity ICP of the generated surface onto the scan, from every start in
     _rotations(). Each step pairs generated -> scan and scan -> generated points, each trimmed to
     its closest ``keep`` share: generated parts with no scan counterpart (the completion) and scan
     parts the generator got wrong fall in the tails, and the scale cannot collapse onto a patch of
-    the scan. The mean of the two trimmed RMS values chooses the start."""
+    the scan. The mean of the two trimmed RMS values chooses the start. ``dense`` (more samples of
+    the same surface) scores the fit: the share of the scan within ``tol`` of it. ``scale=False``
+    keeps the size (both sides metric); ``by_fit`` chooses the start by the fit instead of the
+    trimmed RMS (a shape slid along the scan leaves scan surface unexplained). ``starts``: initial
+    4×4 transforms in place of the rotations about the centroids. ``two_sided=False``
+    pairs only scan -> shape: the scan must lie on the shape, and shape surface the scan lacks
+    costs nothing; only safe with ``scale=False``, which stops the shape growing to swallow it."""
     rng = np.random.default_rng(seed)
-    src = np.asarray(trimesh.sample.sample_surface(mesh, n, seed=seed)[0])
+    src = np.asarray(src, float)
     dst = np.asarray(observed, float)
     dst = dst[rng.choice(len(dst), min(len(dst), n), replace=False)]
     tree = cKDTree(dst)
-    s0 = np.linalg.norm(np.ptp(dst, 0)) / np.linalg.norm(np.ptp(src, 0))
+    s0 = np.linalg.norm(np.ptp(dst, 0)) / np.linalg.norm(np.ptp(src, 0)) if scale else 1.0
+    dense_src = np.asarray(dense, float)
 
     def trim(d: np.ndarray) -> np.ndarray:
         return d <= np.quantile(d, keep)
 
     best: tuple[float, np.ndarray] | None = None
-    for R0 in _rotations():
-        T = np.eye(4)
-        T[:3, :3] = s0 * R0
-        T[:3, 3] = dst.mean(0) - s0 * R0 @ src.mean(0)
+    if starts is None:
+        starts = []
+        for R0 in _rotations():
+            T = np.eye(4)
+            T[:3, :3] = s0 * R0
+            T[:3, 3] = dst.mean(0) - s0 * R0 @ src.mean(0)
+            starts.append(T)
+    for T in starts:
         for _ in range(iters):
             p = _apply(T, src)
             d1, j = tree.query(p)
             d2, i = cKDTree(p).query(dst)
-            k1, k2 = trim(d1), trim(d2)
+            k1, k2 = trim(d1) & two_sided, trim(d2)
             T = _umeyama(np.concatenate([src[k1], src[i[k2]]]),
-                         np.concatenate([dst[j[k1]], dst[k2]]))
+                         np.concatenate([dst[j[k1]], dst[k2]]), scale)
         p = _apply(T, src)
         d1, d2 = tree.query(p)[0], cKDTree(p).query(dst)[0]
         score = float(np.sqrt(np.mean(d1[trim(d1)] ** 2)) + np.sqrt(np.mean(d2[trim(d2)] ** 2))) / 2
-        if best is None or score < best[0]:
-            best = (score, T)
-    score, T = best  # type: ignore[misc]
-    dense = cKDTree(_apply(T, np.asarray(trimesh.sample.sample_surface(mesh, 50000, seed=seed)[0])))
-    fit = float((dense.query(dst)[0] <= tol).mean())
+        fit = float((cKDTree(_apply(T, dense_src)).query(dst)[0] <= tol).mean()) if by_fit else 0.0
+        if best is None or (-fit, score) < best[0]:
+            best = ((-fit, score), T)
+    (_, score), T = best  # type: ignore[misc]
+    fit = float((cKDTree(_apply(T, dense_src)).query(dst)[0] <= tol).mean())
     return Registration(T, float(np.cbrt(np.linalg.det(T[:3, :3]))), score, fit)
 
 

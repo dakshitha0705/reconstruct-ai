@@ -5,7 +5,7 @@
 - **Code:** branch `t012-generative-completion` on top of `main` `f5ec21c`. The symmetry rows are reused from the T010 run.
 - **Model:** TripoSR, git `107cefd` (MIT), weights `stabilityai/TripoSR` revision `5b52193` (MIT, `model.ckpt` sha256 `429e2c6b…70ee`). Inference only. scikit-image marching cubes stands in for `torchmcubes`, so nothing is compiled. See the [licences](2026-12-15-model-licences.md).
 - **Data:** the 100 T007 samples (20 GSO objects × 5 kinds, half of them with a 240° scan gap), with the same 13 tune / 7 test object split as T010 and T011.
-- **Environment:** RTX 4060 8 GB. Peak memory is 2.3 GB, and generation takes ~2.5 s per view. Registration (192 starting rotations, on the CPU) and the free-space vote take most of the ~40 s per sample.
+- **Environment:** RTX 4060 8 GB. Peak memory is 2.3 GB, and generation takes ~2.5 s per view. Registration (48 starting rotations, on the CPU) and the free-space vote take most of the ~40 s per sample.
 - **Results:** `D:\reconstruct-data\bench\t012-completion.csv`
 
 ## Which free models were possible (user constraint: free only, 8 GB GPU or Colab free tier)
@@ -27,7 +27,7 @@
    - composite it on 0.5 grey;
    - run TripoSR and extract the mesh with marching cubes at resolution 256.
 3. **Register:** fit a similarity transform (rotation, translation, one scale) from the generated mesh to the scan.
-   - It runs two-sided trimmed ICP from 192 starting rotations (6 up-axes × 4 × 8 yaw steps) and keeps the best mean trimmed RMS.
+   - It runs two-sided trimmed ICP from 48 starting rotations (6 up-axes × 8 yaw steps; an earlier version of this report said 192) and keeps the best mean trimmed RMS.
    - A one-sided fit shrank the mesh to fit inside the scan, which was the first failure.
 4. **Propose:** 20k points on the registered surface go through the same proposal step as T011:
    - fill gap and states: `generative:triposr` fills only `missing`, and `-all` fills every gap state;
