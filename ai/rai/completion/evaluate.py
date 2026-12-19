@@ -131,13 +131,30 @@ def run(root: Path, out_csv: Path, predictors: dict[str, Predictor] | None = Non
             for r in csv.DictReader(fh):
                 if r["strategy"].startswith("symmetry"):
                     old.setdefault((r["object"], r["sample"]), []).append(r)
+    # Finished samples are appended to <out>.partial.csv, so an interrupted run resumes there.
+    partial = out_csv.with_name(out_csv.stem + ".partial.csv")
+    done: dict[tuple[str, str], list[dict[str, object]]] = {}
+    if partial.exists():
+        with partial.open(encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                done.setdefault((r["object"], r["sample"]), []).append(r)
     rows = []
     for lp in sorted(root.glob("*/*/labels.npz")):
         key = (lp.parent.parent.name, lp.parent.name)
+        if key in done:
+            rows += done[key]
+            continue
         if symmetry_csv is not None and key not in old:
             raise ValueError(f"{key} has no symmetry rows in {symmetry_csv}")
         rs = old.get(key, []) + evaluate_sample(lp.parent, predictors, symmetry_csv is None)
         rows += rs
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        new = not partial.exists()
+        with partial.open("a", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=FIELDS)
+            if new:
+                w.writeheader()
+            w.writerows(rs)
         print(f"{lp.parent.parent.name}/{lp.parent.name}: "
               + ", ".join(f"{r['strategy']}@{r['fill_gap']} conf {r['confidence']} "
                           f"prec {r['precision']}" for r in rs), flush=True)
@@ -146,6 +163,7 @@ def run(root: Path, out_csv: Path, predictors: dict[str, Predictor] | None = Non
         w = csv.DictWriter(fh, fieldnames=FIELDS)
         w.writeheader()
         w.writerows(rows)
+    partial.unlink(missing_ok=True)
     return rows
 
 
