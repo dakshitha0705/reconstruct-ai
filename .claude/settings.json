@@ -33,7 +33,7 @@
       "Bash(git rebase:*)",
       "Bash(git branch -D:*)",
       "Read(./.env)",
-      "Read(./.env.*)"
+      "Read(./.env.local)"
     ]
   }
 }

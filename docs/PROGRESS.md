@@ -164,9 +164,9 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   Postgres with `pgserver` (pip, no Docker or system install). No auth yet; binds to 127.0.0.1.
 - T014: the pipeline solid is now opt-in (`--solid`). The T013 pipeline test used a clean rendered box;
   on a rendered video the background points made the solid meaningless.
-- T014: `.env.example` got `RAI_DATABASE_URL` and four optional job settings. They were appended
-  without reading the file, because reading `.env.*` is blocked by your permission rules. Please check
-  it for duplicates if you edited it.
+- T014: `.env.example` got `RAI_DATABASE_URL` and four optional job settings. Checked 2026-12-19, after
+  you allowed reading it (the deny rule is now `Read(./.env.local)`; `Read(./.env)` is kept): no
+  duplicates, and every `RAI_*` variable the code reads is listed.
 - T013: a vertex is `observed` only within tol of an observed point; all other surface (fill, ground
   cap, Poisson interpolation across holes) is `predicted`. Observed points are never moved; the
   mesh passes within 0.38 tol of them.
