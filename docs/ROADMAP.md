@@ -30,7 +30,8 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [x] T013 Merge + meshing + watertight solid; per-vertex `source`; completion benchmark report
 
 ## v0.2b — Follow-ups found by T014
-- [ ] T013b Object isolation before solids: remove background / flying points (VGGT confidence, masks) so the pipeline solid can be on by default
+- [x] T013b Object isolation before solids: SAM 2 masks + VGGT cross-view depth check; pipeline solid on by default
+- [ ] T012c Generative completion with Hunyuan3D-2mv (multi-view, Tencent community licence accepted by the user), same eval as T012
 
 ## v0.3 — Backend
 - [x] T014 FastAPI skeleton, config, health, Postgres job queue, GPU worker running the pipeline
