@@ -51,9 +51,40 @@ def capture(tmp_path_factory) -> Path:
     return d
 
 
+class FakeSam2:
+    """SAM 2 stand-in: the box's true silhouette for the capture image closest to the one set."""
+
+    def __init__(self, capture: Path) -> None:
+        box = trimesh.creation.box(extents=BOX)
+        box.apply_translation([0, 0, BOX[2] / 2])
+        r = MeshRenderer(box.vertices, box.faces)
+        files = sorted(capture.glob("*.png"))
+        self.images = [cv2.cvtColor(cv2.imread(str(f)), cv2.COLOR_BGR2RGB).astype(np.float32)
+                       for f in files]
+        self.masks = [r.render(c).mask for c in _cams()[: len(files)]]
+        self.mask = None
+
+    def set_image(self, rgb: np.ndarray) -> None:
+        i = int(np.argmin([np.abs(rgb.astype(np.float32) - im).mean() for im in self.images]))
+        self.mask = self.masks[i]
+
+    def predict(self, point_coords, point_labels, multimask_output):  # noqa: ANN001, ANN201
+        return self.mask[None], np.array([1.0]), None
+
+
+@pytest.fixture(autouse=True)
+def fake_sam2(monkeypatch, capture):
+    from rai.geometry import isolate
+
+    sam = FakeSam2(capture)
+    monkeypatch.setattr(isolate, "available", lambda root: (True, ""))
+    monkeypatch.setattr(isolate, "load_predictor", lambda root: sam)
+
+
 class FakeRecon(Reconstructor):
-    """Returns the true cameras (in a scaled, rotated frame) and points on the box, the mat
-    and a far-away wall; ``pose_noise`` perturbs camera centres (relative to the rig)."""
+    """Returns the true cameras (in a scaled, rotated frame) and points on the box, the mat,
+    a far-away wall and floaters in the air near the box (above the mat: only object isolation
+    removes them); ``pose_noise`` perturbs camera centres (relative to the rig)."""
 
     def __init__(self, name: str, pose_noise: float = 0.0, fail: bool = False) -> None:
         self.name, self.pose_noise, self.fail = name, pose_noise, fail
@@ -84,9 +115,12 @@ class FakeRecon(Reconstructor):
         g = np.random.default_rng(2)
         mat = np.c_[g.uniform(-0.1, 0.1, (2000, 2)), np.zeros(2000)]
         wall = np.c_[g.uniform(-1, 1, 500), np.full(500, 1.5), g.uniform(0, 1, 500)]
-        pts = np.concatenate([on_box, mat, wall])
+        air = np.c_[g.uniform(0.07, 0.12, (300, 2)) * g.choice([-1, 1], (300, 2)),
+                    g.uniform(0.03, 0.12, 300)]
+        pts = np.concatenate([on_box, mat, wall, air])
         cols = np.zeros((len(pts), 3))
         cols[: len(on_box)] = [1.0, 0.0, 0.0]
+        cols[-len(air):] = [0.0, 0.0, 1.0]
         path = inp.work_dir / "points.ply"
         write_points(path, to_recon(pts), cols)
         out.points_path, out.n_points = str(path), len(pts)
@@ -96,8 +130,8 @@ class FakeRecon(Reconstructor):
 
 def test_capture_to_metric_glb_with_observed_points(capture, tmp_path):
     recons = {"colmap": FakeRecon("colmap", 0.002), "vggt": FakeRecon("vggt", 0.01)}
-    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt"),
-                                                           solid=True), reconstructors=recons)
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt")),
+                       reconstructors=recons)  # solid and isolation on by default
     assert res.status == "ok", res.message
     assert res.exit_code == 0
     st = res.report["stages"]
@@ -105,7 +139,9 @@ def test_capture_to_metric_glb_with_observed_points(capture, tmp_path):
     assert st["scale"]["ok"] and st["scale"]["paper"] == "A4"
     pts, cols, src, extras = load_point_cloud_glb(Path(res.model_path))
     assert extras["units"] == "m" and set(src) == {"observed"}
-    # mat plane and the wall are cropped away; the box comes out in metres, Z up
+    # mat plane and wall are cropped away, the floaters by isolation; the box comes out in
+    # metres, Z up
+    assert st["isolation"]["ok"], st["isolation"]
     assert (cols == [255, 0, 0]).all()
     ext = pts.max(0) - pts.min(0)
     assert np.allclose(ext[:2], BOX[:2], atol=0.002)
@@ -167,7 +203,7 @@ def test_a_rerun_reuses_successful_method_results(capture, tmp_path):
             return super().reconstruct(inp)
 
     recons = {"colmap": Counting("colmap", 0.002), "vggt": FakeRecon("vggt", fail=True)}
-    s = PipelineSettings(methods=("colmap", "vggt"))
+    s = PipelineSettings(methods=("colmap", "vggt"), solid=False)
     run_pipeline(capture, tmp_path, s, reconstructors=recons)
     res = run_pipeline(capture, tmp_path, s, reconstructors=recons)
     assert calls["n"] == 1 and res.status == "ok"
