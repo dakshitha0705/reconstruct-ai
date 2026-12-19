@@ -1,7 +1,9 @@
 """Evaluate the completion router (T010, T011) on the synthetic damage samples (T007).
 
-Strategies scored per sample: symmetry, and with a predictor the learned strategy (PoinTr) in two
-variants: ``learned:pointr`` fills only ``missing`` places, ``learned:pointr-all`` every gap place.
+Strategies scored per sample: symmetry, and each named predictor (``learned:pointr`` T011,
+``generative:triposr`` T012) in two variants: ``<name>`` fills only ``missing`` places,
+``<name>-all`` every gap place. A predictor gets (sample dir, observed points, camera centres) and
+returns predicted points in the scan frame.
 
 The router runs with no confidence threshold, so every sample gets a proposal, and the
 threshold and the fill gap (GAPS) can be chosen afterwards: on the objects of the ``tune`` half
@@ -60,10 +62,14 @@ def _near(tree: cKDTree | None, q: np.ndarray, tol: float) -> np.ndarray:
 GAPS = (1.0, 2.0)
 
 
-def evaluate_sample(d: Path, predictor: Callable[[np.ndarray], np.ndarray] | None = None,
+Predictor = Callable[[Path, np.ndarray, np.ndarray], np.ndarray]
+
+
+def evaluate_sample(d: Path, predictors: dict[str, Predictor] | None = None,
                     symmetry: bool = True) -> list[dict[str, object]]:
-    """One row per strategy and fill gap (detection and prediction run once). With
-    ``symmetry=False`` only the learned rows are computed (they need just the scan's occupancy)."""
+    """One row per strategy and fill gap (detection and each prediction run once). With
+    ``symmetry=False`` only the predictor rows are computed (they need just the scan's
+    occupancy)."""
     lab = np.load(d / "labels.npz")
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
     orig, dmg = load_glb(d / "original.glb"), load_glb(d / "damaged.glb")
@@ -102,12 +108,13 @@ def evaluate_sample(d: Path, predictor: Callable[[np.ndarray], np.ndarray] | Non
     # no threshold: every sample gets a proposal; the tables filter by its confidence
     rows = [row(complete(pts, cams, det, 0.0, gap=g, ground_z=ground), g)
             for g in GAPS] if symmetry else []
-    if predictor is not None:
+    for pname, predictor in (predictors or {}).items():
         # one vote at the smallest gap with every state; the variants are subsets of it
-        base = propose_learned(pts, cams, det, predictor(pts), GAPS[0], ground, (0, 1, 2))
+        base = propose_learned(pts, cams, det, predictor(d, pts, cams), GAPS[0], ground,
+                               (0, 1, 2))
         dist = cKDTree(pts).query(base.points)[0] if len(base.points) else np.empty(0)
         for g in GAPS:
-            for name, states in (("learned:pointr", (1,)), ("learned:pointr-all", (0, 1, 2))):
+            for name, states in ((pname, (1,)), (f"{pname}-all", (0, 1, 2))):
                 k = (dist > g * det.tol) & np.isin(base.absent, states)
                 rows.append(row(Proposal(name, base.points[k], base.normals[k], base.absent[k],
                                          base.confidence, {"gap": g, "states": list(states)}),
@@ -115,7 +122,7 @@ def evaluate_sample(d: Path, predictor: Callable[[np.ndarray], np.ndarray] | Non
     return rows
 
 
-def run(root: Path, out_csv: Path, predictor: Callable[[np.ndarray], np.ndarray] | None = None,
+def run(root: Path, out_csv: Path, predictors: dict[str, Predictor] | None = None,
         symmetry_csv: Path | None = None) -> list[dict[str, object]]:
     """``symmetry_csv``: take the symmetry rows from an earlier run instead of recomputing them."""
     old: dict[tuple[str, str], list[dict[str, object]]] = {}
@@ -129,7 +136,7 @@ def run(root: Path, out_csv: Path, predictor: Callable[[np.ndarray], np.ndarray]
         key = (lp.parent.parent.name, lp.parent.name)
         if symmetry_csv is not None and key not in old:
             raise ValueError(f"{key} has no symmetry rows in {symmetry_csv}")
-        rs = old.get(key, []) + evaluate_sample(lp.parent, predictor, symmetry_csv is None)
+        rs = old.get(key, []) + evaluate_sample(lp.parent, predictors, symmetry_csv is None)
         rows += rs
         print(f"{lp.parent.parent.name}/{lp.parent.name}: "
               + ", ".join(f"{r['strategy']}@{r['fill_gap']} conf {r['confidence']} "
@@ -143,7 +150,7 @@ def run(root: Path, out_csv: Path, predictor: Callable[[np.ndarray], np.ndarray]
 
 
 def _of(rows: list[dict[str, object]], family: str) -> list[dict[str, object]]:
-    """Rows of one strategy family: ``symmetry`` (any kind) or an exact learned name."""
+    """Rows of one strategy family: ``symmetry`` (any kind) or an exact predictor name."""
     return [r for r in rows if str(r["strategy"]).split(":")[0] == family
             or r["strategy"] == family]
 
