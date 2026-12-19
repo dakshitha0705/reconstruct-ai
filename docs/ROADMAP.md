@@ -29,8 +29,11 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [x] T012b Retrieval completion: nearest GSO shape (CC-BY), registered to the scan, gap-fill only — evaluated; helps on shoes only, off by default
 - [x] T013 Merge + meshing + watertight solid; per-vertex `source`; completion benchmark report
 
+## v0.2b — Follow-ups found by T014
+- [ ] T013b Object isolation before solids: remove background / flying points (VGGT confidence, masks) so the pipeline solid can be on by default
+
 ## v0.3 — Backend
-- [ ] T014 FastAPI skeleton, config, health, Postgres job queue, GPU worker running the pipeline
+- [x] T014 FastAPI skeleton, config, health, Postgres job queue, GPU worker running the pipeline
 - [ ] T015 Supabase schema + RLS migrations, signed uploads **[user: Supabase project URL + keys]**
 - [ ] T016 Project/capture/job/result APIs + tests
 

@@ -96,8 +96,8 @@ class FakeRecon(Reconstructor):
 
 def test_capture_to_metric_glb_with_observed_points(capture, tmp_path):
     recons = {"colmap": FakeRecon("colmap", 0.002), "vggt": FakeRecon("vggt", 0.01)}
-    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt")),
-                       reconstructors=recons)
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt"),
+                                                           solid=True), reconstructors=recons)
     assert res.status == "ok", res.message
     assert res.exit_code == 0
     st = res.report["stages"]
@@ -171,3 +171,4 @@ def test_a_rerun_reuses_successful_method_results(capture, tmp_path):
     run_pipeline(capture, tmp_path, s, reconstructors=recons)
     res = run_pipeline(capture, tmp_path, s, reconstructors=recons)
     assert calls["n"] == 1 and res.status == "ok"
+    assert "solid" not in res.report["stages"] and not (tmp_path / "solid.glb").exists()

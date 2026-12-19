@@ -6,9 +6,10 @@ video or image folder
   -> GT-free choice of one result (``rai.ensemble.scorer``, T006)
   -> metric scale + Z-up world frame from the ChArUco mat, A4 or A3 (``rai.calibration``, T005)
   -> point-cloud GLB, every point ``source = observed`` (CLAUDE.md rule 2), plus a report
-  -> with the mat: a watertight solid GLB (``rai.geometry.mesh``, T013) whose vertices carry
-     ``source``: observed within one tolerance of an observed point, predicted elsewhere (the
-     unseen bottom on the mat, surface interpolated across holes).
+  -> optional (``solid``, experimental), with the mat: a watertight solid GLB
+     (``rai.geometry.mesh``, T013) whose vertices carry ``source``: observed within one
+     tolerance of an observed point, predicted elsewhere (the unseen bottom on the mat, surface
+     interpolated across holes).
 
 Nothing is invented when a stage fails: no trustworthy reconstruction means no model ("ask for
 more captures"); no mat means the model is written in the method's arbitrary frame and scale,
@@ -54,6 +55,10 @@ class PipelineSettings:
     # VGGT frames: the benchmarks' setting. The free-VRAM formula allows ~31 on this 8 GB GPU,
     # but Windows does not hand out all reported free memory (31 frames ran out of memory).
     vggt_frames: int = 28
+    # T013 solid from the observed points. Off by default: on the rendered whey video (T014 run)
+    # 75 % of the points are background around the object, and the solid wrapped them (480 mm
+    # wide for a 122 mm tub). Needs object isolation first.
+    solid: bool = False
 
     def __post_init__(self) -> None:
         unknown = set(self.methods) - set(METHODS)
@@ -277,7 +282,7 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
                          {"units": units, "frame": frame, "method": best.method,
                           "scale_source": "ChArUco mat" if al is not None else "none",
                           "capture": source.name})
-    if al is not None:  # the ground cap needs the mat plane
+    if s.solid and al is not None:  # the ground cap needs the mat plane
         stages["solid"] = write_solid(out_dir / "solid.glb", pts, al.apply(np.array(
             [best.camera_centers[i] for i in sorted(best.camera_centers)], float)))
     return finish("ok", f"{best.method} reconstruction, "
@@ -364,7 +369,10 @@ def report_markdown(rep: dict[str, object]) -> str:
                   f"- {so['predicted_share'] * 100:.0f} % of vertices are predicted (more than "
                   "one tolerance from any observed point: the unseen bottom, filled flat on the "
                   "mat, and surface interpolated across holes). Measurements there are "
-                  "hypothetical.", ""]
+                  "hypothetical.",
+                  "- **Experimental:** background points left after the mat crop are meshed "
+                  "into the solid as if they were the object; its size and volume are only "
+                  "meaningful for a clean, isolated scan.", ""]
         else:
             L += ["## Solid", "", f"- {so['message']}", ""]
     L += ["## Limitations", "",
