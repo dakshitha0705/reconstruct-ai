@@ -23,6 +23,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--methods", default=",".join(METHODS))
     r.add_argument("--mat", default="auto", choices=["auto", "A4", "A3", "none"])
     r.add_argument("--no-crop", action="store_true", help="keep points outside the mat region")
+    r.add_argument("--solid", action="store_true",
+                   help="also write a watertight solid (experimental: background points are "
+                        "meshed with the object)")
     r.add_argument("--max-frames", type=int, default=PipelineSettings.max_frames)
     r.add_argument("--max-side", type=int, default=PipelineSettings.max_side)
     args = p.parse_args(argv)
@@ -37,8 +40,8 @@ def main(argv: list[str] | None = None) -> int:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         out = load_config().data_root / "pipeline" / f"{args.source.stem}-{stamp}"
     settings = PipelineSettings(methods=tuple(args.methods.split(",")), mat=args.mat,
-                                crop_to_mat=not args.no_crop, max_frames=args.max_frames,
-                                max_side=args.max_side)
+                                crop_to_mat=not args.no_crop, solid=args.solid,
+                                max_frames=args.max_frames, max_side=args.max_side)
     res = run_pipeline(args.source, out, settings)
     print(f"{res.status}: {res.message}")
     print(f"report: {Path(res.out_dir) / 'report.md'}")

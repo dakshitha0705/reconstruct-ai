@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rai-backend"
+version = "0.1.0"
+description = "Reconstruct AI backend: FastAPI app, Postgres job queue, GPU worker"
+requires-python = ">=3.11"
+dependencies = [
+    "rai",  # ../ai, installed editable in the same environment
+    "fastapi>=0.110",  # MIT
+    "uvicorn>=0.30",  # BSD-3-Clause
+    "psycopg[binary]>=3.2",  # LGPL-3.0, used as an unmodified library
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",  # BSD-3-Clause; FastAPI TestClient
+    "pgserver>=0.1.4",  # Apache-2.0 (github.com/orm011/pgserver); embedded Postgres for tests
+]
+
+[tool.setuptools.packages.find]
+include = ["rai_backend*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]  # FastAPI's dependency idiom
