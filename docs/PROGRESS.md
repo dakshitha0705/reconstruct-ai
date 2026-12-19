@@ -19,6 +19,8 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
    was reinstalled. If you reinstall Python 3.11 system-wide, nothing needs to change.
 6. *(later, before any commercial use)* **VGGT-1B-Commercial** weights need an application form on
    Hugging Face (account). The benchmark uses the non-commercial VGGT-1B (allowed for development).
+   The PoinTr ShapeNet-55 weights (T011) state no licence and were trained on ShapeNet, so they are
+   treated as non-commercial too; they are off by default in the router.
 7. *(optional, whenever you like)* **Try the pipeline on your own phone video:** print
    `scripts/calibration/charuco_mat_A4.pdf` (or `_A3.pdf` for objects over ~25 cm) at 100 %, stand the
    object on it, film 2 slow turns at two heights, then run
@@ -26,13 +28,13 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 
 ## Current state
 - Release: v0.1 in progress
-- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14), T010 (#15). `ruff` clean, 189 tests pass.
+- `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14), T010 (#15), T011 (#16). `ruff` clean, 192 tests pass (+1 GPU test).
 - Driver still 560.94 on 2026-12-18 → COLMAP stays 3.12.6; no COLMAP 4.x DTU rerun.
 - GPU: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, driver 560.94. RAM 24 GB; C: has ~16 GB free and
   the page file is on D:. Heavy jobs run one at a time; temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next by roadmap order: T011 (learned completion baseline, PoinTr family; licence check first). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
+- Next by roadmap order: T012 (generative completion registered to the scan; licence + VRAM check first). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
 - Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
@@ -54,6 +56,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T008a | Cross-dataset dedup (D2 shape distribution, 4096 points, L1 < 0.03) + splits (assigned split never changes; a group with a test member is all test; new groups hash 80/10/10); `python -m rai.data splits` | [report](experiments/2026-12-18-dedup-splits.md): 69 records → 49 groups; each `gso-video:X` grouped with `gso:X`, no different objects merged (closest different pair L1 0.044; resampling noise ≤ 0.023). All 69 test (all are benchmark objects). T007 samples moved to `derived/gso-damage`; `validate` 0 errors |
 | T009 | Damage map without learning: free-space votes of the cameras (front side only, voxelized scan, ≥ 2 votes = missing, 1 = uncertain, 0 = unobserved); observed points next to a missing place and turned away from it = fractured; `python -m rai.damage map-eval` | [report](experiments/2026-12-18-damage-map.md), 100 T007 samples: observable missing points → missing 1.00 (median), all missing → missing 0.89 (the rest unobserved/uncertain, never seen); unobserved → missing 0.00; fracture precision 0.66, recall 0.28; false damage verdict 2/20 undamaged samples (thin overhangs). 185 tests |
 | T010 | Completion router + symmetry strategy: mirror planes and rotation axes detected on the observed points, scored only where a camera could see; the first candidate that fills ≥ 20 points wins, else "ask the user"; fills only places the cameras saw empty, `source = predicted`, observed points untouched; `python -m rai.completion eval` | [report](experiments/2026-12-19-completion-router.md), 100 T007 samples, test half (7 objects) at fill gap 2, threshold 0.9: 24/35 routed, precision 0.99, removed coverage 0.52, unseen coverage 0.00 (never-seen surface left to T011/T012). Undamaged objects: 3/20 still get a wrong fill above the threshold. 189 tests |
+| T011 | Learned completion baseline: PoinTr (MIT code, ShapeNet-55 weights treated as non-commercial) loaded with pure-torch stand-ins for its CUDA ops; router step after symmetry; `python -m rai.completion eval --learned` | [report](experiments/2026-12-19-learned-completion.md): **does not help, off by default.** Its confidence is ≥ 0.93 on 90/100 samples, but its gap points are 0.02 precise on the tune half (0.33 on the test half). Behind symmetry it drops tune-half router precision from 1.00 to 0.13–0.35. Cause: the checkpoint completes only in the complete shape's frame (sphere: 2122 gap points vs 0 with the partial normalized). 192 tests |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -139,6 +142,12 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 - T010: the router must only run on objects judged damaged (damage map or user). Not enforced in
   code yet; to be enforced when it is wired into the pipeline.
 
+- T011: PoinTr stays out of the default router. No threshold on its visible agreement made its
+  fills trustworthy on the tune half. Kept in code and eval as a baseline for later models.
+- T011: only the ShapeNet-55 checkpoint was tried. The PCN checkpoint's input scaling is
+  undocumented, so it was deleted unevaluated; AdaPoinTr weights are partly unpublished. The two
+  downloads (926 MB) exceeded my 500 MB budget estimate (11.4 GB was free); 416 MB is kept.
+
 ## Known problems
 - Dedup uses D2, a weak descriptor with a thin margin (0.023 noise vs 0.042 closest different pair).
 - COLMAP is not deterministic across runs on GPU: a rerun of Stanford-ORB changed which objects
@@ -174,3 +183,6 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   objects 14/20 get wrong proposals at gap 2, 3/20 above the 0.9 threshold (43–84 points). Small
   or blocky objects can pick a wrong plane (Granimals: diagonal mirror). Never-seen surface is not
   completed. Synthetic damage only; 7 test objects.
+- T011 learned completion: the PoinTr ShapeNet-55 checkpoint only completes partial clouds given
+  in the complete shape's normalized frame, which a scan cannot provide. Making it useful would
+  need fine-tuning on scan-like partials (needs licensed training data).

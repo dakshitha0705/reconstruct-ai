@@ -9,6 +9,8 @@ Read from the official sources on the date above. Re-check before any commercial
 | VGGT-1B-Commercial weights | not downloaded | Per the VGGT README, the only checkpoint licensed for commercial use; access requires an application form | https://huggingface.co/facebook/VGGT-1B-Commercial | Needs the user (account + form), see PROGRESS.md |
 | COLMAP | 3.12.6 official Windows CUDA build (commit 4d5b60e, 2025-09-17) | "new BSD license" for COLMAP itself; dependencies separately licensed | https://github.com/colmap/colmap/blob/main/LICENSE | Allowed |
 | OpenCV (`opencv-python-headless`) | 5.1.0.95 (PyPI wheel) | "Apache 2.0" (package metadata, `pip show`); OpenCV is Apache-2.0 since 4.5.0 | https://pypi.org/project/opencv-python-headless/ , https://opencv.org/license/ | Allowed (T004 frame selection) |
+| PoinTr code (T011, added 2026-12-19) | git `4603257ed3db9e7dad349b712e1b2fe0da207015`; only `models/`, `utils/`, `cfgs/` unpacked to `RAI_DATA_ROOT/tools/PoinTr-4603257` | "MIT License", Copyright (c) 2021 Xumin Yu (repo `LICENSE`, GitHub API `spdx_id: MIT`) | https://github.com/yuxumin/PoinTr | Allowed |
+| PoinTr ShapeNet-55 weights (T011, added 2026-12-19) | `PoinTr_ShapeNet55.pth`, 415,876,271 bytes, sha256 `9ac02fa3…c0079` (Google Drive link in the README; the Tsinghua Cloud links say "Link does not exist") | No licence stated for the weights. Trained on ShapeNet, whose terms of use allow non-commercial research and education only | README "Pretrained Models" | Treated as **non-commercial: development/benchmark only** (rule 9). Re-check before any commercial use |
 
 Notes
 - VGGT README also states: if results are published, the use of the Research Materials must be
