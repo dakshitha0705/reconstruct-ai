@@ -60,3 +60,30 @@ def test_base_url_drops_pasted_api_paths():
     assert base_url("https://abc.supabase.co") == "https://abc.supabase.co"
     with pytest.raises(ValueError):
         base_url("abc.supabase.co")
+
+
+def test_remove_prefix_lists_folders_recursively_and_refuses_wide_prefixes():
+    tree = {f"{U}/{P}": [{"name": "a.mp4", "id": "1"}, {"name": "v1", "id": None}],
+            f"{U}/{P}/v1": [{"name": "model.glb", "id": "2"}]}
+    deleted = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        if req.method == "POST" and req.url.path == "/storage/v1/object/list/artifacts":
+            entries = tree.get(body["prefix"], [])
+            if "search" in body:
+                entries = [e for e in entries if e["name"] == body["search"]]
+            return httpx.Response(200, json=entries)
+        assert req.method == "DELETE" and req.url.path == "/storage/v1/object/artifacts"
+        deleted.extend(body["prefixes"])
+        return httpx.Response(200, json=[])
+
+    c = client(handler)
+    assert c.exists("artifacts", f"{U}/{P}/v1/model.glb")
+    assert not c.exists("artifacts", f"{U}/{P}/v1/other.glb")
+    assert not c.exists("artifacts", f"{U}/{P}/v1")  # a folder is not an object
+    assert c.remove_prefix("artifacts", f"{U}/{P}") == 2
+    assert sorted(deleted) == [f"{U}/{P}/a.mp4", f"{U}/{P}/v1/model.glb"]
+    for wide in ("", U, f"{U}/", "not-a-uuid/x"):
+        with pytest.raises(ValueError):
+            c.remove_prefix("artifacts", wide)

@@ -12,6 +12,8 @@ dependencies = [
     "fastapi>=0.110",  # MIT
     "uvicorn>=0.30",  # BSD-3-Clause
     "psycopg[binary]>=3.2",  # LGPL-3.0, used as an unmodified library
+    "pyjwt[crypto]>=2.8",  # MIT; cryptography: Apache-2.0 OR BSD-3-Clause
+    "httpx>=0.27",  # BSD-3-Clause; Supabase Storage calls
 ]
 
 [project.optional-dependencies]

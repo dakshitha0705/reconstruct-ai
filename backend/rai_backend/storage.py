@@ -4,7 +4,8 @@ Clients never hold the service-role key: the backend checks who they are (T016),
 a short-lived signed URL for one object under their own folder, ``<user id>/<project id>/<file>``
 (the Storage policies in ``database/migrations/0002_storage.sql`` enforce the same prefix for
 direct access). Endpoints (Supabase Storage API): ``POST /storage/v1/object/upload/sign/{bucket}/
-{path}`` and ``POST /storage/v1/object/sign/{bucket}/{path}``.
+{path}``, ``POST /storage/v1/object/sign/{bucket}/{path}``, ``POST /storage/v1/object/list/
+{bucket}`` and ``DELETE /storage/v1/object/{bucket}``.
 """
 
 from __future__ import annotations
@@ -50,16 +51,54 @@ class StorageClient:
     timeout_s: float = 20.0
     transport: httpx.BaseTransport | None = None  # tests inject a mock
 
-    def _post(self, route: str, bucket: str, path: str, body: dict) -> dict:
+    def _call(self, method: str, route: str, bucket: str, body: dict) -> object:
         if bucket not in BUCKETS:
             raise ValueError(f"unknown bucket {bucket!r}")
-        url = f"{base_url(self.supabase_url)}/storage/v1/{route}/{bucket}/{path}"
+        url = f"{base_url(self.supabase_url)}/storage/v1/{route}"
         headers = {"Authorization": f"Bearer {self.service_key}", "apikey": self.service_key}
         with httpx.Client(timeout=self.timeout_s, transport=self.transport) as c:
-            r = c.post(url, json=body, headers=headers)
+            r = c.request(method, url, json=body, headers=headers)
         if r.status_code != 200:
             raise StorageError(f"Storage {route} failed: HTTP {r.status_code} {r.text[:200]}")
         return r.json()
+
+    def _post(self, route: str, bucket: str, path: str, body: dict) -> dict:
+        return self._call("POST", f"{route}/{bucket}/{path}", bucket, body)
+
+    def list_paths(self, bucket: str, prefix: str) -> list[str]:
+        """Every object path under the folder ``prefix`` (recursive)."""
+        out, todo = [], [prefix.strip("/")]
+        while todo:
+            folder = todo.pop()
+            offset = 0
+            while True:
+                page = self._call("POST", f"object/list/{bucket}", bucket,
+                                  {"prefix": folder, "limit": 1000, "offset": offset})
+                for e in page:
+                    path = f"{folder}/{e['name']}"
+                    (todo if e.get("id") is None else out).append(path)  # no id: a folder
+                if len(page) < 1000:
+                    break
+                offset += 1000
+        return out
+
+    def exists(self, bucket: str, path: str) -> bool:
+        folder, _, name = path.rpartition("/")
+        page = self._call("POST", f"object/list/{bucket}", bucket,
+                          {"prefix": folder, "search": name, "limit": 100})
+        return any(e.get("name") == name and e.get("id") is not None for e in page)
+
+    def remove_prefix(self, bucket: str, prefix: str) -> int:
+        """Delete every object under the folder ``prefix``; returns how many."""
+        parts = prefix.strip("/").split("/")
+        if len(parts) < 2 or not all(parts):  # never a whole bucket or a whole user
+            raise ValueError(f"refusing to delete under {prefix!r}: need <user id>/<project id>")
+        for v in parts[:2]:
+            uuid.UUID(v)
+        paths = self.list_paths(bucket, prefix)
+        for i in range(0, len(paths), 1000):
+            self._call("DELETE", f"object/{bucket}", bucket, {"prefixes": paths[i:i + 1000]})
+        return len(paths)
 
     def signed_upload(self, bucket: str, path: str) -> dict[str, str]:
         """{"url": absolute PUT URL, "token": ..., "path": ...} for one new object."""
