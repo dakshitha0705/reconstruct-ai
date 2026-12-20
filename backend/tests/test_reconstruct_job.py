@@ -29,7 +29,7 @@ class Store:
         self.objects[(bucket, path)] = src.read_bytes()
 
 
-def fake_pipeline(ok: bool):
+def fake_pipeline(ok: bool, fallback: str | None = None):
     def run(src: Path, out_dir: Path, settings=None):
         out_dir.mkdir(parents=True, exist_ok=True)
         assert src.read_bytes() == b"video"
@@ -42,7 +42,8 @@ def fake_pipeline(ok: bool):
         return pipeline.PipelineResult(
             "ok", "colmap reconstruction, metric scale from the mat", str(out_dir),
             str(out_dir / "model.glb"),
-            {"stages": {"choice": {"method": "colmap"}, "model": {"units": "m"}}})
+            {"stages": {"choice": {"method": "colmap"}, "model": {"units": "m"}}}
+            | ({"fallback": fallback} if fallback else {}))
     return run
 
 
@@ -110,3 +111,25 @@ def test_no_model_keeps_the_report_without_a_version(settings, conn, project, mo
     arts = conn.execute("SELECT kind, version_id FROM artifacts").fetchall()
     assert sorted(a["kind"] for a in arts) == ["report", "report"]
     assert all(a["version_id"] is None for a in arts)
+
+
+def test_vggt_only_fallback_reaches_job_result_and_version(settings, conn, project, monkeypatch):
+    pid, path, store = project
+    monkeypatch.setattr(pipeline, "run_pipeline",
+                        fake_pipeline(True, "VGGT only (COLMAP unavailable)"))
+    jid = enqueue(conn, pid, path)
+    work_once(conn, settings, "w", {"reconstruct": make_reconstruct(settings.database_url, store)})
+    res = conn.execute("SELECT result FROM jobs WHERE id = %s", (jid,)).fetchone()["result"]
+    assert res["fallback"] == "VGGT only (COLMAP unavailable)"
+    notes = conn.execute("SELECT notes FROM reconstruction_versions WHERE job_id = %s",
+                         (jid,)).fetchone()["notes"]
+    assert notes["fallback"] == "VGGT only (COLMAP unavailable)"
+
+
+def test_startup_check_logs_when_colmap_is_missing(monkeypatch, caplog):
+    from rai_backend.worker import check_colmap
+
+    monkeypatch.delenv("RAI_COLMAP_BIN", raising=False)
+    assert check_colmap() is False
+    assert "COLMAP unavailable (RAI_COLMAP_BIN is not set)" in caplog.text
+    assert "fall back to VGGT only" in caplog.text

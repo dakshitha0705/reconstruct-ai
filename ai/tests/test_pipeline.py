@@ -208,3 +208,25 @@ def test_a_rerun_reuses_successful_method_results(capture, tmp_path):
     res = run_pipeline(capture, tmp_path, s, reconstructors=recons)
     assert calls["n"] == 1 and res.status == "ok"
     assert "solid" not in res.report["stages"] and not (tmp_path / "solid.glb").exists()
+
+
+class Unavailable(FakeRecon):
+    def available(self) -> tuple[bool, str]:
+        return False, "RAI_COLMAP_BIN is not set"
+
+
+def test_vggt_only_because_colmap_is_unavailable_is_flagged(capture, tmp_path):
+    recons = {"colmap": Unavailable("colmap"), "vggt": FakeRecon("vggt")}
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt"),
+                                                           solid=False),
+                       reconstructors=recons)
+    assert res.status == "ok" and res.report["stages"]["choice"]["method"] == "vggt"
+    assert res.report["fallback"] == "VGGT only (COLMAP unavailable)"
+    md = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "**Warning:** fallback: VGGT only (COLMAP unavailable)" in md
+    # with COLMAP present (even if it then fails) there is no fallback note
+    failed = {"colmap": FakeRecon("colmap", fail=True), "vggt": FakeRecon("vggt")}
+    res2 = run_pipeline(capture, tmp_path / "b", PipelineSettings(methods=("colmap", "vggt"),
+                                                                  solid=False),
+                        reconstructors=failed)
+    assert "fallback" not in res2.report
