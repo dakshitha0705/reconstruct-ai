@@ -59,6 +59,7 @@ def test_view_subset():
     assert view_subset(36, 12) == list(range(0, 36, 3))
     assert view_subset(36, 8) == [0, 4, 9, 13, 18, 22, 27, 31]
     assert view_subset(36, 36) == list(range(36))
+    assert view_subset(36, 5, contiguous=True) == [0, 1, 2, 3, 4]
     with pytest.raises(ValueError):
         view_subset(36, 40)
 

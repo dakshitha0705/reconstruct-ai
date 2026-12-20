@@ -28,6 +28,10 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 8. *(optional, free)* **Colab free-tier** run (T4) for larger generative models needs your Google
    login. Hunyuan3D-2mv was evaluated locally in T012c (off by default).
 
+9. **Real-capture benchmark (T013h):** 5 objects × 2 captures (careful + casual 15–20 s) with ruler
+   measurements in `D:\scans\real-bench\<object>\{careful.mp4, casual.mp4, measurements.json}`
+   (format in [CAPTURE_AND_QUALITY.md](CAPTURE_AND_QUALITY.md#real-capture-benchmark-t013h)). Film at
+   your phone's full resolution: `mug1.mp4` is 1024 × 576, which limits detail.
 ## Current state
 - Release: v0.1 in progress
 - `main`: T001–T006 (#1–#7), T006a (#8), T005a (#9), T006b (#10), T007 (#11), T005b (#12), T008a (#13), T009 (#14), T010 (#15), T011 (#16), T012 (#17), T012b (#18), T013 (#19), T014 (#20). `ruff` clean, 202 `ai` tests + 14 `backend` tests pass (GPU and network tests run separately; the T012 GPU test passes).
@@ -36,7 +40,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   the page file is on D:. Heavy jobs run one at a time; temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next: T017 web app shell + auth, then T018 viewer on web (web before iOS, user 2026-12-20). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
+- Next (user priority 2026-12-20): scan quality before the app: T013x short-capture benchmark (running), then T013c video segmentation, T013d more frames, T013e hybrid, T013f surface + texture, T013g newer models; T013h real-capture benchmark when your captures arrive. Then T017 web. T008b: deferred: licence/gated.
 - Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
@@ -218,6 +222,12 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   opt-in, user-confirmed "AI suggestion", labelled low confidence (predicted geometry, never merged
   without confirmation).
 - 2026-12-20 (user): build the web app first (T017 web + T018 viewer on web) before any iOS work.
+- 2026-12-20 (user): product requirement from real testing: capture levels Quick / Standard
+  (default, 10–20 s guided) / Precise (mat); scale without a mat from AR tracking (LiDAR when
+  available), an ID-1 card or a typed dimension, always recorded with its source and expected
+  accuracy; live capture guidance. Scan quality (T013c–T013h) comes before the app. Design in
+  [CAPTURE_AND_QUALITY.md](CAPTURE_AND_QUALITY.md). Expected accuracy for AR / card / typed scale is
+  shown only once measured (rule 3).
 
 ## Known problems
 - Dedup uses D2, a weak descriptor with a thin margin (0.023 noise vs 0.042 closest different pair).

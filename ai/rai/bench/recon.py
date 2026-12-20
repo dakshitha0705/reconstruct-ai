@@ -50,10 +50,13 @@ FIELDS = [
 ]
 
 
-def view_subset(n_total: int, k: int) -> list[int]:
-    """k view indices evenly spread over the record's views (deterministic)."""
+def view_subset(n_total: int, k: int, contiguous: bool = False) -> list[int]:
+    """k view indices evenly spread over the record's views (deterministic), or with
+    ``contiguous`` the first k, as in a capture cut short (records list views in capture order)."""
     if not 0 < k <= n_total:
         raise ValueError(f"cannot pick {k} of {n_total} views")
+    if contiguous:
+        return list(range(k))
     return [int(i) for i in np.floor(np.arange(k) * n_total / k)]
 
 
@@ -62,9 +65,10 @@ class TransientRunError(RuntimeError):
     process's GPU context). Not cached; rerun the benchmark (it resumes) in a new process."""
 
 
-def run_folder(cfg: Config, dataset: str, method: str, obj: str, views: int) -> Path:
-    """Cached run results: ``runs/<dataset>/<method>/<object>/<views>/``."""
-    return cfg.data_root / "runs" / dataset / method / obj / str(views)
+def run_folder(cfg: Config, dataset: str, method: str, obj: str, views: int,
+               contiguous: bool = False) -> Path:
+    """Cached run results: ``runs/<dataset>/<method>/<object>/<views>[c]/``."""
+    return cfg.data_root / "runs" / dataset / method / obj / f"{views}{'c' if contiguous else ''}"
 
 
 @dataclass
@@ -178,6 +182,7 @@ def run_benchmark(
     objects: Sequence[str] | None = None,
     rerun: bool = False,
     out_dir: Path | None = None,
+    contiguous: bool = False,
 ) -> Path:
     """Run (or resume) all runs; write results.csv in a new bench folder and return its path."""
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -196,9 +201,9 @@ def run_benchmark(
         obj_dir = rp.parent
         gt = load_gt(cfg, obj_dir, rec)
         for k in view_counts:
-            views = view_subset(len(rec.images), k)
+            views = view_subset(len(rec.images), k, contiguous)
             for name, method in methods.items():
-                run_dir = run_folder(cfg, dataset, name, rec.source_id, k)
+                run_dir = run_folder(cfg, dataset, name, rec.source_id, k, contiguous)
                 res_path = run_dir / "result.json"
                 if res_path.exists() and not rerun:
                     out = ReconOutput.load(res_path)
