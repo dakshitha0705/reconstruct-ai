@@ -87,3 +87,23 @@ def test_remove_prefix_lists_folders_recursively_and_refuses_wide_prefixes():
     for wide in ("", U, f"{U}/", "not-a-uuid/x"):
         with pytest.raises(ValueError):
             c.remove_prefix("artifacts", wide)
+
+
+def test_download_streams_to_a_file_and_upload_sends_the_file(tmp_path):
+    got = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST" and req.url.path.startswith("/storage/v1/object/sign/"):
+            return httpx.Response(200, json={"signedURL": "/object/sign/captures/x?token=t"})
+        if req.method == "GET":
+            return httpx.Response(200, content=b"video-bytes")
+        got.update(path=req.url.path, upsert=req.headers["x-upsert"], body=req.read(),
+                   ctype=req.headers["content-type"])
+        return httpx.Response(200, json={"Key": "k"})
+
+    c = client(handler)
+    dest = c.download("captures", f"{U}/{P}/x", tmp_path / "in" / "x.mp4")
+    assert dest.read_bytes() == b"video-bytes"
+    c.upload_file("artifacts", f"{U}/{P}/job-1/model.glb", dest, "model/gltf-binary")
+    assert got == {"path": f"/storage/v1/object/artifacts/{U}/{P}/job-1/model.glb",
+                   "upsert": "true", "body": b"video-bytes", "ctype": "model/gltf-binary"}

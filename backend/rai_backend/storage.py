@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -116,3 +117,30 @@ class StorageClient:
         if not rel:
             raise StorageError(f"Storage returned no signed URL: {d}")
         return f"{base_url(self.supabase_url)}/storage/v1{rel}"
+
+    def download(self, bucket: str, path: str, dest: Path) -> Path:
+        """Stream one object to ``dest`` (worker side)."""
+        url = self.signed_download(bucket, path, 600)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with httpx.Client(timeout=self.timeout_s, transport=self.transport) as c, \
+                c.stream("GET", url) as r:
+            if r.status_code != 200:
+                raise StorageError(f"Storage download failed: HTTP {r.status_code}")
+            with dest.open("wb") as fh:
+                for chunk in r.iter_bytes(1 << 20):
+                    fh.write(chunk)
+        return dest
+
+    def upload_file(self, bucket: str, path: str, src: Path,
+                    content_type: str = "application/octet-stream") -> None:
+        """Write one object with the service-role key, replacing any old one (worker side)."""
+        if bucket not in BUCKETS:
+            raise ValueError(f"unknown bucket {bucket!r}")
+        url = f"{base_url(self.supabase_url)}/storage/v1/object/{bucket}/{path}"
+        headers = {"Authorization": f"Bearer {self.service_key}", "apikey": self.service_key,
+                   "content-type": content_type, "x-upsert": "true"}
+        with src.open("rb") as fh, httpx.Client(timeout=self.timeout_s,
+                                                transport=self.transport) as c:
+            r = c.post(url, content=fh, headers=headers)
+        if r.status_code != 200:
+            raise StorageError(f"Storage upload failed: HTTP {r.status_code} {r.text[:200]}")

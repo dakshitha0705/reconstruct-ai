@@ -20,8 +20,10 @@ import traceback
 import psycopg
 
 from rai_backend import queue
+from rai_backend.api import RECONSTRUCT
 from rai_backend.config import Settings, load_settings
-from rai_backend.jobs import HANDLERS, Handler
+from rai_backend.jobs import HANDLERS, Handler, make_reconstruct
+from rai_backend.storage import StorageClient
 
 log = logging.getLogger(__name__)
 IDLE_SLEEP_S = 2.0
@@ -58,7 +60,9 @@ def work_once(conn: psycopg.Connection, settings: Settings, worker: str,
     beat.start()
     log.info("job %s (%s) started", jid, job["kind"])
     try:
-        result = handlers[job["kind"]](job["payload"], settings.upload_root, out_dir)
+        meta = {"id": jid, "owner_id": job["owner_id"], "project_id": job["project_id"]}
+        result = handlers[job["kind"]](job["payload"] | {"_job": meta}, settings.upload_root,
+                                       out_dir)
         ok, error = True, None
     except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
         result, ok = None, False
@@ -79,11 +83,18 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = load_settings()
+    handlers = dict(HANDLERS)
+    if settings.supabase_url and settings.supabase_service_key:
+        handlers[RECONSTRUCT] = make_reconstruct(
+            settings.database_url,
+            StorageClient(settings.supabase_url, settings.supabase_service_key, timeout_s=300))
+    else:
+        log.warning("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set: reconstruct jobs wait")
     worker = f"{socket.gethostname()}:{os.getpid()}"
     with queue.connect(settings.database_url) as conn:
         queue.ensure_schema(conn)
         while True:
-            jid = work_once(conn, settings, worker)
+            jid = work_once(conn, settings, worker, handlers)
             if args.once:
                 return 0
             if jid is None:

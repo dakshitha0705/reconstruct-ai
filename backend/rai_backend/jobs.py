@@ -42,4 +42,70 @@ def run_pipeline_job(payload: dict[str, Any], upload_root: Path, out_dir: Path
 
 
 Handler = Callable[[dict[str, Any], Path, Path], dict[str, Any]]
-HANDLERS: dict[str, Handler] = {"pipeline": run_pipeline_job}
+HANDLERS: dict[str, Handler] = {"pipeline": run_pipeline_job}  # internal jobs (POST /jobs)
+
+# Pipeline outputs stored as artifacts: file -> (artifact kind, content type).
+OUTPUTS = {"model.glb": ("point_cloud", "model/gltf-binary"),
+           "solid.glb": ("solid", "model/gltf-binary"),
+           "report.md": ("report", "text/markdown"),
+           "report.json": ("report", "application/json")}
+
+
+def make_reconstruct(database_url: str, storage: Any) -> Handler:
+    """Handler for ``reconstruct`` jobs from ``/v1`` (T016b). The worker adds ``_job`` (id,
+    owner_id, project_id) to the payload. Steps: download the capture from Storage, run the
+    pipeline, upload its outputs under ``<user>/<project>/job-<id>/``, then record one
+    reconstruction version (only when a model was made) and its artifacts in one transaction.
+    A job that already recorded its version (it was requeued after that) is not recorded twice.
+    """
+    from psycopg.types.json import Jsonb
+    from rai.pipeline.run import run_pipeline
+
+    from rai_backend import queue
+
+    def handle(payload: dict[str, Any], upload_root: Path, out_dir: Path) -> dict[str, Any]:
+        job = payload["_job"]
+        user, project = str(job["owner_id"]), str(job["project_id"])
+        name = Path(str(payload.get("path", ""))).name
+        if not name:
+            raise JobInputError("job has no capture path")
+        src = storage.download(str(payload.get("bucket", "captures")), payload["path"],
+                               out_dir / "input" / name)
+        res = run_pipeline(src, out_dir / "run")
+        run_dir, prefix = Path(res.out_dir), f"{user}/{project}/job-{job['id']}"
+        made = [(f, *OUTPUTS[f]) for f in OUTPUTS if (run_dir / f).is_file()]
+        for f, _, ctype in made:
+            storage.upload_file("artifacts", f"{prefix}/{f}", run_dir / f, ctype)
+        units = res.report.get("stages", {}).get("model", {}).get("units")
+        with queue.connect(database_url) as conn, conn.transaction():
+            row = conn.execute("SELECT id, version FROM reconstruction_versions "
+                               "WHERE job_id = %s", (job["id"],)).fetchone()
+            if row is None and res.status == "ok":
+                row = conn.execute(
+                    "INSERT INTO reconstruction_versions (owner_id, project_id, job_id, "
+                    "version, method, notes) SELECT %(u)s, %(p)s, %(j)s, "
+                    "coalesce(max(version), 0) + 1, %(m)s, %(n)s FROM reconstruction_versions "
+                    "WHERE project_id = %(p)s RETURNING id, version",
+                    {"u": user, "p": project, "j": job["id"],
+                     "m": res.report.get("stages", {}).get("choice", {}).get("method"),
+                     "n": Jsonb({"message": res.message})}).fetchone()
+                for f, kind, _ in made:
+                    conn.execute(
+                        "INSERT INTO artifacts (owner_id, project_id, version_id, kind, "
+                        "storage_path, units, meta) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                        (user, project, row["id"], kind, f"{prefix}/{f}",
+                         units if kind in ("point_cloud", "solid") and units in ("m", "unknown")
+                         else None, Jsonb({"file": f, "source": "observed"}
+                                          if kind == "point_cloud" else {"file": f})))
+            elif row is None and not conn.execute(  # no model: keep the report (once)
+                    "SELECT 1 FROM artifacts WHERE storage_path LIKE %s",
+                    (f"{prefix}/%",)).fetchone():
+                for f, kind, _ in made:
+                    conn.execute("INSERT INTO artifacts (owner_id, project_id, kind, "
+                                 "storage_path, meta) VALUES (%s, %s, %s, %s, %s)",
+                                 (user, project, kind, f"{prefix}/{f}", Jsonb({"file": f})))
+        return {"status": res.status, "message": res.message,
+                "version": row["version"] if row else None,
+                "artifacts": [f"{prefix}/{f}" for f, _, _ in made]}
+
+    return handle

@@ -27,11 +27,6 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
    `cd ai && .venv\Scripts\python -m rai.pipeline run <video.mp4>`. Only rendered videos are tested so far.
 8. *(optional, free)* **Colab free-tier** run (T4) for larger generative models needs your Google
    login. Hunyuan3D-2mv was evaluated locally in T012c (off by default).
-9. *(decide when convenient)* **Supabase project region.** The project is in Tokyo
-   (`ap-northeast-1`), not Mumbai; `.env` now uses the Tokyo pooler (fixed by you 2026-12-20). If it
-   should be in Mumbai (lower latency from India), it must be recreated there (the region can't be
-   changed); the migrations re-apply with `python -m rai_backend.migrate`. *(optional)* Rotate the
-   service-role key: it appeared in a tool output on 2026-12-19.
 
 ## Current state
 - Release: v0.1 in progress
@@ -41,7 +36,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   the page file is on D:. Heavy jobs run one at a time; temp files go to D:.
 - Caches: `PIP_CACHE_DIR`, `HF_HOME`, `TORCH_HOME` set (user environment) to
   `D:\reconstruct-data\cache\{pip,huggingface,torch}`.
-- Next: T016b (worker ↔ Storage for `reconstruct` jobs), then T017 (app). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
+- Next: T017 web app shell + auth, then T018 viewer on web (web before iOS, user 2026-12-20). T008b (Fantastic Breaks + ShapeNet): deferred: licence/gated.
 - Heavy temp files: queue scripts set `TMP`/`TEMP` to `D:\reconstruct-data\tmp`; pytest runs with `--basetemp` on D:.
 - Blocked: OmniObject3D (blocked: no access — OpenXLab unavailable from India).
 
@@ -72,6 +67,7 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
 | T013b | Object isolation before solids: VGGT cross-view depth check (≥ 2 other views agree within 1 %) + SAM 2.1-small silhouette vote (prompt from the mat frame) + small-component removal; pipeline solid now **on by default** (`--no-solid`), isolation on (`--no-isolate`), masks in `masks/` | [report](experiments/2026-12-19-object-isolation.md): rendered mat videos, solid extent vs. GT with both filters: Whey (VGGT) 123.5 × 122.8 × 173.7 vs 122 × 122 × 169 mm (no filter: 480 × 478 × 334), TZX (VGGT) 108 × 294 × 152 vs 107 × 293 × 146 (no filter: 518 × 510 × 403); default pipeline (COLMAP chosen) within 4.4 % on every axis on both; TZX model box 392 → 294 mm. Neither filter alone fixes VGGT. 6 new tests (+1 GPU) |
 | T015 | Supabase schema: versioned SQL migrations (`database/migrations`, runner `python -m rai_backend.migrate`, advisory lock, one transaction, `schema_migrations`); 15 app tables with RLS on all (owner-only; jobs read-only to owners; categories/domain packs readable); private Storage buckets `captures`/`artifacts` with own-folder policies; signed upload/download URLs via `rai_backend.storage`; local tests stub `auth`/`storage` on plain Postgres | Applied to the real project 2026-12-19: 16 tables, RLS on every one, both buckets private, 4 storage policies; rerun applies nothing. Live checks (`pytest -m network tests/test_supabase_live.py`): signed upload → signed download returns the same bytes; the anon key reads no table rows and lists no objects. 31 backend tests (+2 network) |
 | T016 | `/v1` API (`rai_backend.api`): Supabase access tokens verified with the project's public keys (JWKS, ES256; PyJWT, MIT), each request one transaction as role `authenticated` with the token's claims so the T015 RLS policies decide access; projects CRUD (delete removes Storage files first), captures with signed upload URLs, upload check against Storage, view availability, `reconstruct` jobs (inserted by the backend), job status, artifacts with signed download URLs; internal `/jobs` now hides users' jobs | 20 new tests: 7 bad-token cases → 401; user B gets 404 on user A's project, capture, view, job and artifacts; full flow with in-memory Storage; project delete removes its files; recursive Storage listing and a guard that refuses to delete a whole bucket or user. Live test on the real project (throwaway user, real token, DB and Storage; cleaned up: 0 users/rows/objects left). `reconstruct` jobs stay queued until T016b |
+| T016b | Worker runs `reconstruct` jobs: capture downloaded from Storage, `rai.pipeline`, outputs uploaded to `artifacts/<user>/<project>/job-<id>/`, one version + artifact rows per job (units `m` only with mat scale; no model → reports kept, no version; requeue does not record twice) | 3 new tests + Storage download/upload test (45 backend tests). **Live end-to-end on the real project** (rendered whey-tub A4 video, throwaway user, all deleted after): with COLMAP: 11.4 min, COLMAP chosen, point cloud 122.0 × 126.9 × 169.2 mm, solid 121.9 × 124.3 × 174.4 mm vs GT 122.3 × 122.0 × 169.0; VGGT only (no `RAI_COLMAP_BIN`): 2.3 min, solid 123.1 × 122.8 × 173.6 mm but the point cloud keeps stray points (250 × 237 × 205 mm), which the viewer will show. The worker needs `RAI_COLMAP_BIN` set for the default result |
 
 ## Decisions log
 - Depth maps are saved (16-bit PNG, mm) — user approved.
@@ -216,6 +212,12 @@ _(Claude Code writes questions here. Empty = nothing blocking.)_
   JWT secret (this project signs with ES256), so the backend holds no extra secret. Access control
   stays in Postgres: the API runs each request as `authenticated` with the token's claims rather
   than filtering by owner in Python, so a missed `WHERE` cannot leak another user's rows.
+- 2026-12-20 (user): Supabase project stays in Tokyo for now; revisit before real users or any
+  medical data.
+- 2026-12-20 (user): Hunyuan3D-2mv stays off for automatic completion. Plan it in the viewer as an
+  opt-in, user-confirmed "AI suggestion", labelled low confidence (predicted geometry, never merged
+  without confirmation).
+- 2026-12-20 (user): build the web app first (T017 web + T018 viewer on web) before any iOS work.
 
 ## Known problems
 - Dedup uses D2, a weak descriptor with a thin margin (0.023 noise vs 0.042 closest different pair).
