@@ -40,8 +40,9 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [ ] T016b Worker runs `reconstruct` jobs: download the capture from Storage, run the pipeline, upload results, record versions + artifacts
 
 ## v0.4 — App
-- [ ] T017 Expo app (iOS + web) shell, theme, navigation, auth **[user: Supabase]**
-- [ ] T018 3D viewer (web first, then iOS) with layers, highlight, touch + arrows
+- [ ] T017 Expo app shell, theme, navigation, auth: **web first** (user, 2026-12-20); iOS after T018 web
+- [ ] T018 3D viewer on web (iOS later) with layers, highlight, touch + arrows; Hunyuan3D-2mv as an opt-in, user-confirmed "AI suggestion" labelled low confidence (user, 2026-12-20)
+- [ ] T017i iOS build of the app shell + viewer **[user: iPhone model, Mac / Apple Developer]**
 - [ ] T019 Capture: video + webcam (web); auto-capture (iOS) **[user: iPhone model, Mac / Apple Developer, real-device test]**
 - [ ] T020 Quick Preview (single-image generative 3D, labelled)
 

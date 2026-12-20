@@ -74,3 +74,51 @@ def test_real_project_flow(user, tmp_path: Path):
     finally:
         assert client.delete(f"/v1/projects/{pid}", headers=h).status_code == 204
     assert client.get(f"/v1/projects/{pid}", headers=h).status_code == 404
+
+
+def test_real_reconstruct_job_end_to_end(user, tmp_path: Path):
+    """API → Storage → GPU worker → real pipeline → artifacts (T016b). Needs the GPU and a test
+    video in RAI_E2E_VIDEO (e.g. the rendered whey-tub mat video)."""
+    video = Path(os.environ.get("RAI_E2E_VIDEO", ""))
+    if not video.is_file():
+        pytest.skip("RAI_E2E_VIDEO not set")
+    from rai_backend import queue
+    from rai_backend.jobs import make_reconstruct
+    from rai_backend.storage import StorageClient
+    from rai_backend.worker import work_once
+
+    uid, tok = user
+    settings = Settings(database_url=E["SUPABASE_DB_URL"], upload_root=tmp_path,
+                        jobs_root=tmp_path / "jobs", supabase_url=E["SUPABASE_URL"],
+                        supabase_service_key=E["SUPABASE_SERVICE_ROLE_KEY"])
+    client = TestClient(create_app(settings))
+    h = {"Authorization": f"Bearer {tok}"}
+    pid = client.post("/v1/projects", json={"name": "e2e"}, headers=h).json()["id"]
+    try:
+        r = client.post(f"/v1/projects/{pid}/captures", headers=h,
+                        json={"kind": "video", "filename": "capture.mp4"}).json()
+        with video.open("rb") as fh:
+            assert httpx.put(r["upload"]["url"], content=fh, timeout=300,
+                             headers={"content-type": "video/mp4"}).status_code == 200
+        cid = r["capture"]["id"]
+        client.post(f"/v1/captures/{cid}/uploaded", headers=h)
+        jid = client.post(f"/v1/projects/{pid}/jobs", json={"capture_id": cid},
+                          headers=h).json()["id"]
+        store = StorageClient(E["SUPABASE_URL"], E["SUPABASE_SERVICE_ROLE_KEY"], timeout_s=300)
+        with queue.connect(settings.database_url) as conn:
+            # Claim only this job: other queued jobs on the real project are not ours to run.
+            conn.execute("UPDATE jobs SET created_at = created_at - interval '100 years' "
+                         "WHERE id = %s", (jid,))
+            assert work_once(conn, settings, "e2e",
+                             {"reconstruct": make_reconstruct(settings.database_url, store)}
+                             ) == jid
+        job = client.get(f"/v1/jobs/{jid}", headers=h).json()
+        assert job["status"] == "done", job["error"]
+        assert job["result"]["status"] == "ok" and job["result"]["version"] == 1
+        arts = {a["meta"]["file"]: a for a in
+                client.get(f"/v1/projects/{pid}/artifacts", headers=h).json()}
+        assert arts["model.glb"]["units"] == "m" and "solid.glb" in arts
+        glb = httpx.get(arts["model.glb"]["url"], timeout=120)
+        assert glb.status_code == 200 and glb.content[:4] == b"glTF"
+    finally:
+        assert client.delete(f"/v1/projects/{pid}", headers=h).status_code == 204
