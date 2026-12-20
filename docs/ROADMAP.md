@@ -36,7 +36,8 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 ## v0.3 — Backend
 - [x] T014 FastAPI skeleton, config, health, Postgres job queue, GPU worker running the pipeline
 - [x] T015 Supabase schema + RLS migrations, signed uploads **[user: Supabase project URL + keys]**
-- [ ] T016 Project/capture/job/result APIs + tests
+- [x] T016 Project/capture/job/result APIs + tests
+- [ ] T016b Worker runs `reconstruct` jobs: download the capture from Storage, run the pipeline, upload results, record versions + artifacts
 
 ## v0.4 — App
 - [ ] T017 Expo app (iOS + web) shell, theme, navigation, auth **[user: Supabase]**
