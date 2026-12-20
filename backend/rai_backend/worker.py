@@ -77,6 +77,17 @@ def work_once(conn: psycopg.Connection, settings: Settings, worker: str,
     return jid
 
 
+def check_colmap() -> bool:
+    """Log loudly at startup when COLMAP cannot run: jobs then fall back to VGGT only."""
+    from rai.recon import get_reconstructor
+
+    ok, why = get_reconstructor("colmap").available()
+    if not ok:
+        log.warning("COLMAP unavailable (%s). Set RAI_COLMAP_BIN to the COLMAP binary; until "
+                    "then reconstructions fall back to VGGT only and are flagged so.", why)
+    return ok
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m rai_backend.worker")
     p.add_argument("--once", action="store_true", help="run at most one job, then exit")
@@ -90,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             StorageClient(settings.supabase_url, settings.supabase_service_key, timeout_s=300))
     else:
         log.warning("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set: reconstruct jobs wait")
+    check_colmap()
     worker = f"{socket.gethostname()}:{os.getpid()}"
     with queue.connect(settings.database_url) as conn:
         queue.ensure_schema(conn)

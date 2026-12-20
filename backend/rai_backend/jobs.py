@@ -77,6 +77,7 @@ def make_reconstruct(database_url: str, storage: Any) -> Handler:
         for f, _, ctype in made:
             storage.upload_file("artifacts", f"{prefix}/{f}", run_dir / f, ctype)
         units = res.report.get("stages", {}).get("model", {}).get("units")
+        fb = res.report.get("fallback")
         with queue.connect(database_url) as conn, conn.transaction():
             row = conn.execute("SELECT id, version FROM reconstruction_versions "
                                "WHERE job_id = %s", (job["id"],)).fetchone()
@@ -88,7 +89,8 @@ def make_reconstruct(database_url: str, storage: Any) -> Handler:
                     "WHERE project_id = %(p)s RETURNING id, version",
                     {"u": user, "p": project, "j": job["id"],
                      "m": res.report.get("stages", {}).get("choice", {}).get("method"),
-                     "n": Jsonb({"message": res.message})}).fetchone()
+                     "n": Jsonb({"message": res.message}
+                                | ({"fallback": fb} if fb else {}))}).fetchone()
                 for f, kind, _ in made:
                     conn.execute(
                         "INSERT INTO artifacts (owner_id, project_id, version_id, kind, "
@@ -104,7 +106,7 @@ def make_reconstruct(database_url: str, storage: Any) -> Handler:
                     conn.execute("INSERT INTO artifacts (owner_id, project_id, kind, "
                                  "storage_path, meta) VALUES (%s, %s, %s, %s, %s)",
                                  (user, project, kind, f"{prefix}/{f}", Jsonb({"file": f})))
-        return {"status": res.status, "message": res.message,
+        return {"status": res.status, "message": res.message, "fallback": fb,
                 "version": row["version"] if row else None,
                 "artifacts": [f"{prefix}/{f}" for f, _, _ in made]}
 

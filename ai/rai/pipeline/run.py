@@ -284,6 +284,9 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
                                      for m, v in choice.verdicts.items()}}
     if choice.method is None:
         return finish("no_reconstruction", choice.reason)
+    colmap = outs.get("colmap")
+    if choice.method == "vggt" and colmap is not None and colmap.reason.startswith("unavailable"):
+        rep["fallback"] = FALLBACK_VGGT_ONLY  # the viewer warns: no independent cross-check
     best = outs[choice.method]
     if not best.points_path or not Path(best.points_path).is_file():
         return finish("no_reconstruction", f"{best.method} chosen but its points are missing")
@@ -339,6 +342,7 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
 
 
 SOLID_MAX_POINTS = 200_000
+FALLBACK_VGGT_ONLY = "VGGT only (COLMAP unavailable)"
 
 
 def write_solid(path: Path, pts: np.ndarray, cams: np.ndarray) -> dict[str, object]:
@@ -370,6 +374,8 @@ def report_markdown(rep: dict[str, object]) -> str:
          f"- **Status:** {rep.get('status')}: {rep.get('message')}",
          f"- **Source:** `{rep['source']}`", f"- **Date:** {rep['date']}",
          f"- **Platform:** {rep['platform']}", ""]
+    if rep.get("fallback"):
+        L[-1:-1] = [f"- **Warning:** fallback: {rep['fallback']}"]
     if "frames" in st:
         f = st["frames"]
         L += ["## Frames", "",
