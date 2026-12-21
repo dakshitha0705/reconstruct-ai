@@ -201,7 +201,7 @@ class VggtBaReconstructor(Reconstructor):
               "--ImageReader.camera_params",
               ",".join(_num(v) for v in (K0[0, 0], K0[1, 1], K0[0, 2], K0[1, 2])),
               opts["feat_gpu"], "1"]
-        if inp.masks:
+        if inp.masks and inp.mask_features:
             fe += ["--ImageReader.mask_path", str(mask_dir)]
         self.colmap._run(log_path, *fe)
         self.colmap._run(log_path, "exhaustive_matcher", "--database_path", str(db),

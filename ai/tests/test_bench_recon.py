@@ -290,3 +290,29 @@ def test_transient_gpu_failures_are_not_cached(converted_gso, cfg):
     rows = read_csv(run_benchmark(cfg, {"flaky": Flaky()}, [8],
                                   out_dir=cfg.data_root / "bench" / "f2"))
     assert all(r["status"] == "ok" for r in rows) and len(rows) == 2
+
+
+@pytest.mark.parametrize("mask_features", [True, False])
+def test_colmap_masks_restrict_features_only_when_asked(tmp_path, monkeypatch, mask_features):
+    from rai.recon.base import ReconInput
+    from rai.recon.colmap import ColmapReconstructor
+
+    img, msk = tmp_path / "a.png", tmp_path / "a_mask.png"
+    img.write_bytes(b"x")
+    msk.write_bytes(b"x")
+    calls: list[tuple[str, ...]] = []
+
+    def run(self, log, *args):
+        calls.append(args)
+        raise RuntimeError("stop after feature extraction")
+
+    r = ColmapReconstructor(binary=tmp_path / "colmap.exe")
+    monkeypatch.setattr(ColmapReconstructor, "available", lambda self: (True, ""))
+    monkeypatch.setattr(ColmapReconstructor, "version", lambda self: "COLMAP test")
+    monkeypatch.setattr(ColmapReconstructor, "options", lambda self: {
+        "feat_gpu": "--SiftExtraction.use_gpu", "match_gpu": "--SiftMatching.use_gpu"})
+    monkeypatch.setattr(ColmapReconstructor, "_run", run)
+    with pytest.raises(RuntimeError, match="stop after"):
+        r.reconstruct(ReconInput("o", [img], [msk], tmp_path / "w", mask_features=mask_features))
+    assert calls[0][0] == "feature_extractor"
+    assert ("--ImageReader.mask_path" in calls[0]) is mask_features

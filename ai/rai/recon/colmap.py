@@ -266,7 +266,7 @@ class ColmapReconstructor(Reconstructor):
             try:
                 fe = ["feature_extractor", "--database_path", str(db), "--image_path", str(img_dir),
                       "--ImageReader.single_camera", "1", opts["feat_gpu"], "1"]
-                if inp.masks:
+                if inp.masks and inp.mask_features:
                     fe += ["--ImageReader.mask_path", str(mask_dir)]
                 self._run(log_path, *fe)
                 self._run(log_path, "exhaustive_matcher", "--database_path", str(db),

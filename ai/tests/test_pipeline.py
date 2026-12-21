@@ -120,6 +120,7 @@ class FakeRecon(Reconstructor):
 
     def reconstruct(self, inp: ReconInput) -> ReconOutput:
         self.masks = inp.masks
+        self.mask_features = inp.mask_features
         out = ReconOutput(method=self.name, status="failed", n_input=len(inp.images))
         if self.fail:
             out.reason = "stand-in failure"
@@ -270,9 +271,21 @@ def test_object_masks_reach_the_reconstructors(capture, tmp_path):
     assert seg["masks"] == f"{n}/{n}" and seg["prompt"] == "auto (frame centre)"
     masks = recons["colmap"].masks
     assert masks is not None and len(masks) == n and recons["vggt"].masks == masks
+    assert recons["colmap"].mask_features is False  # poses from the whole image
     m = cv2.imread(str(masks[0]), cv2.IMREAD_GRAYSCALE)
     assert m.shape == (480, 640) and 0.01 < (m > 127).mean() < 0.5
     assert "## Object segmentation" in (tmp_path / "report.md").read_text(encoding="utf-8")
+
+
+def test_segmented_run_without_the_mat_drops_floaters(capture, tmp_path):
+    recons = {"colmap": FakeRecon("colmap"), "vggt": FakeRecon("vggt")}
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt"),
+                                                           mat="none", solid=False),
+                       reconstructors=recons)
+    st = res.report["stages"]
+    assert res.report["status"] == "ok" and "isolation" not in st
+    assert st["segmentation"]["floaters_removed"] >= 0
+    assert "far-away points removed" in (tmp_path / "report.md").read_text(encoding="utf-8")
 
 
 def test_without_an_object_at_the_centre_masks_are_not_used(capture, tmp_path, monkeypatch):

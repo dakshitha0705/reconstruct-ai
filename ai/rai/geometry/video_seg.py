@@ -4,13 +4,17 @@ Real captures without the mat (``D:\\scans\\mug1.mp4``) came out mostly backgrou
 table and newspaper give far more matches than a plain, glossy mug, and the T013b isolation needs
 the mat to place its prompt. Here SAM 2's video predictor (github.com/facebookresearch/sam2, code
 and SAM 2.1 checkpoints Apache-2.0) tracks the object through the clip, and the masks go to COLMAP
-(feature masks + fusion vote) and VGGT (points outside the mask dropped).
+and VGGT as point filters (COLMAP: fusion vote; VGGT: points outside the mask dropped). Camera
+poses still use the whole image: masking features left a plain tub with 2 of 31 cameras.
 
 Prompt, automatic: users film the object roughly centred, so the image predictor is asked about
-the frame centre with multimask output, and the best-scored mask that looks like an object is
-taken (area between MIN_AREA and MAX_AREA of the frame, touching at most one frame border: the
-table, floor or a newspaper under the object touch several). The first prompt frame (of a few
-spread over the clip) that yields such a mask seeds the tracker, which runs forward and backward.
+points on the frame's vertical centre line (PROMPT_HEIGHTS) with multimask output, and the
+largest mask that contains the frame centre and looks like an object is taken (area between
+MIN_AREA and MAX_AREA of the frame, touching at most one frame border: the table, floor or a
+newspaper under the object touch several). One point alone gives a part: on the whey tub the
+centre hits the label, and the label alone was the best-scored mask (lid lost).
+The first prompt frame (of a few spread over the clip) that yields such a mask seeds the tracker,
+which runs forward and backward.
 A one-click prompt (``click``: frame index and pixel) replaces the automatic one.
 
 Tracking runs on a denser sequence than the keyframes (keyframes plus evenly spaced frames, at
@@ -36,6 +40,7 @@ from rai.geometry.isolate import SAM2_CFG, available, weights_path
 MIN_AREA, MAX_AREA = 0.002, 0.5  # share of the frame an object mask may cover
 MAX_BORDERS = 1  # an object mask touches at most this many frame borders
 PROMPT_TRIES = (0.0, 0.25, 0.5, 0.75)  # where in the clip to look for a prompt frame
+PROMPT_HEIGHTS = (0.5, 0.35, 0.65, 0.2, 0.8)  # prompt points on the centre line (share of h)
 TRACK_MAX = 200  # frames the tracker sees
 TRACK_SIDE = 1024  # px, long side of tracked frames (SAM 2 works at 1024)
 MIN_TRACKED = 0.5  # share of keyframes that must get a mask
@@ -60,17 +65,58 @@ def load_video_predictor(data_root: Path, device: str = "cuda"):
     return build_sam2_video_predictor(SAM2_CFG, str(weights_path(data_root)), device=device)
 
 
+FLOATER_VOXEL = 0.04  # connected components without the mat: grid cell, share of the diagonal
+
+
+def drop_floaters(pts: np.ndarray) -> np.ndarray:
+    """(N,) keep, for a masked cloud in unknown units (no mat): points far outside the bulk
+    (beyond the 1-99 % box widened by half its size) go, then the main voxel components are
+    kept as in T013b, on a grid scaled to the object (FLOATER_VOXEL of the bulk's diagonal).
+    A few fused points that fell inside the masks of a few views can sit far away and set the
+    bounding box (mug1 20 s: 27 units for a 2-unit mug)."""
+    from rai.geometry.isolate import main_components
+
+    if len(pts) < 10:
+        return np.ones(len(pts), bool)
+    lo, hi = np.percentile(pts, 1, axis=0), np.percentile(pts, 99, axis=0)
+    pad = 0.5 * (hi - lo)
+    keep = ((pts >= lo - pad) & (pts <= hi + pad)).all(1)
+    diag = float(np.linalg.norm(hi - lo))
+    if diag > 0:
+        keep[keep] = main_components(pts[keep], voxel=FLOATER_VOXEL * diag)
+    return keep
+
+
+def release_gpu() -> None:
+    """Drop the cached SAM 2 models so the reconstructors get the GPU memory back."""
+    import gc
+
+    from rai.geometry import isolate
+
+    for f in (load_video_predictor, isolate.load_predictor):
+        getattr(f, "cache_clear", lambda: None)()  # tests replace them with plain functions
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
+
+
 def borders_touched(mask: np.ndarray) -> int:
     return int(mask[0].any()) + int(mask[-1].any()) + int(mask[:, 0].any()) \
         + int(mask[:, -1].any())
 
 
-def pick_object_mask(masks: np.ndarray, scores: np.ndarray) -> np.ndarray | None:
-    """The best-scored mask that looks like an object (see module docstring), or None."""
+def pick_object_mask(masks: np.ndarray, centre: tuple[int, int]) -> np.ndarray | None:
+    """The largest mask that contains ``centre`` (row, col) and looks like an object (see module
+    docstring), or None."""
     area = masks.reshape(len(masks), -1).mean(1)
     ok = [i for i in range(len(masks)) if MIN_AREA <= area[i] <= MAX_AREA
-          and borders_touched(masks[i]) <= MAX_BORDERS]
-    return masks[max(ok, key=lambda i: scores[i])] if ok else None
+          and masks[i][centre] and borders_touched(masks[i]) <= MAX_BORDERS]
+    return masks[max(ok, key=lambda i: area[i])] if ok else None
 
 
 def tracking_indices(keyframes: list[int], n_frames: int, limit: int = TRACK_MAX) -> list[int]:
@@ -107,12 +153,17 @@ def _prompt(image_predictor, frames: Path, n: int, click: tuple[int, float, floa
     for j in tries:
         rgb = cv2.cvtColor(cv2.imread(str(frames / f"{j:05d}.jpg")), cv2.COLOR_BGR2RGB)
         h, w = rgb.shape[:2]
-        pt = np.array([[click[1], click[2]]] if click else [[w / 2, h / 2]], float)
         image_predictor.set_image(rgb)
-        masks, scores, _ = image_predictor.predict(point_coords=pt, point_labels=np.ones(1),
-                                                   multimask_output=True)
-        masks = masks.astype(bool)
-        m = masks[int(np.argmax(scores))] if click else pick_object_mask(masks, scores)
+        if click:
+            masks, scores, _ = image_predictor.predict(
+                point_coords=np.array([[click[1], click[2]]], float), point_labels=np.ones(1),
+                multimask_output=True)
+            m = masks[int(np.argmax(scores))].astype(bool)
+        else:
+            cands = [image_predictor.predict(point_coords=np.array([[w / 2, y * h]], float),
+                                             point_labels=np.ones(1), multimask_output=True)[0]
+                     for y in PROMPT_HEIGHTS]
+            m = pick_object_mask(np.concatenate(cands).astype(bool), (h // 2, w // 2))
         if m is not None:
             return j, m
     return None
