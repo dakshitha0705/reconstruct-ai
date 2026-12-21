@@ -80,8 +80,22 @@ def test_hybrid_fails_with_a_reason_when_too_little_is_triangulated(tmp_path):
     h._seed = (_pred([0, 1, 2]), np.eye(3))
     out = ReconOutput(method="hybrid", status="failed", n_input=3)
     with pytest.raises(ColmapError, match="only 5 points"):
-        h._sparse(ReconInput(object_id="x", images=[], masks=None, work_dir=work), work / "database.db",
-                  work / "images", work / "sparse", work / "log", out)
+        h._sparse(ReconInput(object_id="x", images=[], masks=None, work_dir=work),
+                  work / "database.db", work / "images", work / "sparse", work / "log", out)
+
+
+def test_hybrid_fails_when_too_few_points_per_view(tmp_path):
+    # 150 points pass the absolute floor (50) but are < 5 per view for 36 views.
+    names = [f"{i:03d}.png" for i in range(36)]
+    work = tmp_path / "w"
+    (work / "sparse").mkdir(parents=True)
+    _db(work / "database.db", names)
+    h, _ = _hybrid(tmp_path, n_points=150)
+    h._seed = (_pred([0, 1, 2]), np.eye(3))
+    out = ReconOutput(method="hybrid", status="failed", n_input=36)
+    with pytest.raises(ColmapError, match=r"only 150 points .*\(< 180\)"):
+        h._sparse(ReconInput(object_id="x", images=[], masks=None, work_dir=work),
+                  work / "database.db", work / "images", work / "sparse", work / "log", out)
 
 
 def test_hybrid_reports_a_vggt_failure(tmp_path):

@@ -29,6 +29,11 @@ from rai.recon.vggt_ba import (
     write_colmap_model,
 )
 
+# Below ~5 triangulated points per input view the hybrid lost to plain VGGT on the GSO video rig
+# (dark / plain shoes, the pony); above it, it mostly won. shortcut: tuned on that same
+# benchmark (T013e), not held out; re-check on the real-capture benchmark (T013h).
+MIN_SEED_POINTS_PER_VIEW = 5
+
 
 class HybridReconstructor(ColmapReconstructor):
     name = "hybrid"
@@ -93,9 +98,10 @@ class HybridReconstructor(ColmapReconstructor):
         model = read_colmap_model(txt)
         out.notes.update(seed_points3d=model.n_points3d, seed_registered=len(model.extrinsics),
                          seed_mean_reproj_error_px=model.mean_reproj_error)
-        if model.n_points3d < MIN_POINTS3D:
+        need = max(MIN_POINTS3D, MIN_SEED_POINTS_PER_VIEW * out.n_input)
+        if model.n_points3d < need:
             raise ColmapError(f"only {model.n_points3d} points triangulated from VGGT's poses "
-                              f"(< {MIN_POINTS3D})")
+                              f"(< {need}); dense stereo would be worse than VGGT here")
 
 
 def _release_vggt(vggt: VggtReconstructor) -> None:

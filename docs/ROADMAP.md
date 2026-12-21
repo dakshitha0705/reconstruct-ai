@@ -48,7 +48,7 @@ benchmark (T013h) as well as GSO / DTU. Design: [CAPTURE_AND_QUALITY.md](CAPTURE
 - [ ] T013h Real-capture benchmark: 5 objects × 2 captures (careful + casual) with ruler measurements in `D:\scans\real-bench`; scores object-only share, recognisable shape, dimension error **[user: captures + measurements]**
 - [x] T013c Video object segmentation: SAM 2 video predictor tracks the object through the whole video from an automatic (or one-click) prompt; masks used by COLMAP, VGGT and point filtering by default
 - [x] T013d More frames: 100–150 sharp keyframes from full-resolution video; chunked VGGT with overlap beyond the VRAM cap; COLMAP dense on more reference frames
-- [ ] T013e Hybrid: VGGT poses → COLMAP dense MVS when COLMAP SfM registers too few cameras
+- [x] T013e Hybrid: VGGT poses → COLMAP dense MVS when COLMAP SfM registers too few cameras
 - [ ] T013f Surface + texture: watertight mesh from the cleaned points, textured from the frames; evaluate a 2DGS-style surface method on the 8 GB GPU (licence + memory check)
 - [ ] T013g Newer feed-forward models (VGGT successors, metric-scale models): adopt only if they beat VGGT on DTU, GSO and real captures
 
