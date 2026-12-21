@@ -44,7 +44,7 @@ Real capture `D:\scans\mug1.mp4` came out mostly background and sparse dots. Tar
 only; solid textured surface; size error ≤ 2 % with the mat, ≤ 5 % with AR tracking or a
 known-size reference; works on 15–20 s guided clips. Every change is scored on the real-capture
 benchmark (T013h) as well as GSO / DTU. Design: [CAPTURE_AND_QUALITY.md](CAPTURE_AND_QUALITY.md).
-- [ ] T013x Short-capture benchmark: pipeline on 10 s / 20 s / full portions of `mug1.mp4` and of the GSO video-rig sequences; report how quality drops with shorter clips
+- [x] T013x Short-capture benchmark: pipeline on 10 s / 20 s / full portions of `mug1.mp4` and of the GSO video-rig sequences; report how quality drops with shorter clips
 - [ ] T013h Real-capture benchmark: 5 objects × 2 captures (careful + casual) with ruler measurements in `D:\scans\real-bench`; scores object-only share, recognisable shape, dimension error **[user: captures + measurements]**
 - [ ] T013c Video object segmentation: SAM 2 video predictor tracks the object through the whole video from an automatic (or one-click) prompt; masks used by COLMAP, VGGT and point filtering by default
 - [ ] T013d More frames: 100–150 sharp keyframes from full-resolution video; chunked VGGT with overlap beyond the VRAM cap; COLMAP dense on more reference frames

@@ -103,7 +103,8 @@ def iter_safetensors(path: Path):  # noqa: ANN201
                 else torch.empty(info["shape"], dtype=dtype)
 
 
-TRANSIENT_MARKERS = ("cuda", "out of memory", "memory exhausted", "paging file", "winerror 1455",
+TRANSIENT_MARKERS = ("cuda", "out of memory", "not enough free vram", "memory exhausted",
+                     "paging file", "winerror 1455",
                      "unable to allocate")
 
 
