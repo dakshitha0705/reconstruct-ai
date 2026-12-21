@@ -1,6 +1,7 @@
 """End-to-end pipeline (T006b) with stand-in reconstructors: no GPU, no COLMAP."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -299,3 +300,26 @@ def test_without_an_object_at_the_centre_masks_are_not_used(capture, tmp_path, m
     seg = res.report["stages"]["segmentation"]
     assert not seg["ok"] and "try a click" in seg["message"]
     assert recons["colmap"].masks is None and res.status == "ok"
+
+
+def test_cli_passes_keyframe_spacing_and_dense_refs(tmp_path, monkeypatch):
+    import rai.pipeline.__main__ as cli
+    from rai.pipeline.run import PIPELINE_SELECTION, PipelineSettings
+
+    seen = {}
+
+    def fake_run(source, out, settings, selection=None):
+        seen.update(settings=settings, selection=selection)
+        return SimpleNamespace(status="ok", message="", out_dir=str(out), model_path=None,
+                               report={}, exit_code=0)
+
+    monkeypatch.setattr(cli, "run_pipeline", fake_run)
+    src = tmp_path / "frames"
+    src.mkdir()
+    cli.main(["run", str(src), "--out", str(tmp_path / "o")])
+    assert seen["settings"].colmap_dense_refs == PipelineSettings.colmap_dense_refs == 72
+    assert seen["selection"].target_motion == PIPELINE_SELECTION.target_motion == 0.025
+    cli.main(["run", str(src), "--out", str(tmp_path / "o"), "--target-motion", "0.01",
+              "--colmap-dense-refs", "20"])
+    assert seen["settings"].colmap_dense_refs == 20
+    assert seen["selection"].target_motion == 0.01 and seen["selection"].min_motion < 0.01

@@ -47,6 +47,11 @@ ACT_BASE_BYTES = 2357 * 1024**2
 ACT_PER_FRAME_BYTES = int(47.75 * 1024**2)
 VRAM_SAFETY = 0.95  # keep allocations below free memory (avoid Windows sysmem fallback)
 MIN_RETRY_FRAMES = 8  # on out-of-memory, retry with 25 % fewer frames down to this many
+# T013d: more frames than fit in one pass. Every chunk starts with the same N_ANCHORS frames
+# (spread over the capture). VGGT puts the world frame at a pass's first camera, so all chunks
+# share the frame up to scale; the scale comes from the anchors' depth maps (same images, same
+# pixels in every chunk).
+N_ANCHORS = 4
 
 
 def frame_cap(free_bytes: int) -> int:
@@ -183,6 +188,84 @@ class VggtPrediction:
     orig_size: tuple[int, int]  # (width, height) of the input images
 
 
+def plan_chunks(n_inputs: int, total: int, cap: int,
+                n_anchors: int = N_ANCHORS) -> list[list[int]]:
+    """Input indices per VGGT pass: ``total`` frames spread over the inputs; one pass if they
+    fit in ``cap``, else chunks of ``cap`` that all start with the same ``n_anchors`` frames."""
+    frames = even_subset(n_inputs, min(n_inputs, total))
+    if len(frames) <= cap:
+        return [frames]
+    if cap <= n_anchors:
+        raise ValueError(f"cap {cap} leaves no room next to {n_anchors} anchor frames")
+    anchors = [frames[i] for i in even_subset(len(frames), n_anchors)]
+    rest = [f for f in frames if f not in anchors]
+    size = cap - n_anchors
+    return [anchors + rest[i:i + size] for i in range(0, len(rest), size)]
+
+
+def _unproject(depth: np.ndarray, extrinsics: np.ndarray, intrinsics: np.ndarray) -> np.ndarray:
+    """World points (N, H, W, 3) of pinhole depth maps (N, H, W) with world-to-camera [R|t]."""
+    n, h, w = depth.shape[:3]
+    v, u = np.mgrid[0:h, 0:w].astype(float)
+    pix = np.stack([u, v, np.ones_like(u)], -1)  # (H, W, 3)
+    rays = np.einsum("nij,hwj->nhwi", np.linalg.inv(intrinsics), pix)
+    cam = rays * depth.reshape(n, h, w, 1)
+    R, t = extrinsics[:, :, :3], extrinsics[:, :, 3]
+    return np.einsum("nji,nhwj->nhwi", R, cam - t[:, None, None, :])
+
+
+def merge_chunks(parts: list[VggtPrediction], n_anchors: int = N_ANCHORS
+                 ) -> tuple[VggtPrediction, dict[str, object]]:
+    """One prediction from chunked passes (see plan_chunks). Chunk k is mapped onto chunk 0 by
+    a robust Sim(3) fit between the 3D points both place at the anchors' confident pixels
+    (all anchors weigh in, not only the first); its anchor frames are dropped (chunk 0's are
+    kept). Notes: per-chunk scale and how far each chunk's anchor cameras land from chunk 0's
+    after the fit, relative to the spread of chunk 0's cameras (0 = perfect agreement)."""
+    from rai.eval.metrics import umeyama_robust
+
+    base = parts[0]
+    if len(parts) == 1:
+        return base, {"chunks": 1}
+    a = n_anchors
+    spread = float(np.linalg.norm(np.std([camera_center(e) for e in base.extrinsics], 0))) or 1.0
+    used, ext, dep = list(base.used), [base.extrinsics], [base.depth]
+    intr, conf, rgb = [base.intrinsics], [base.conf], [base.rgb]
+    scales, anchor_err = [], []
+    for p in parts[1:]:
+        if p.used[:a] != base.used[:a]:
+            raise ValueError("chunks do not share their anchor frames")
+        d0, d1 = base.depth[:a], p.depth[:a]
+        ok = (np.isfinite(d0) & np.isfinite(d1) & (d0 > 0) & (d1 > 0)
+              & (base.conf[:a] >= np.median(base.conf[:a])) & (p.conf[:a] >= np.median(p.conf[:a])))
+        if ok.sum() < 100:
+            raise ValueError("too few confident anchor pixels to scale a chunk")
+        idx = np.flatnonzero(ok)
+        idx = idx[np.linspace(0, len(idx) - 1, min(len(idx), 20000)).astype(int)]
+        w0 = _unproject(base.depth[:a], base.extrinsics[:a], base.intrinsics[:a]).reshape(-1, 3)
+        w1 = _unproject(p.depth[:a], p.extrinsics[:a], p.intrinsics[:a]).reshape(-1, 3)
+        sim, _ = umeyama_robust(w1[idx], w0[idx])  # X0 = s R X1 + t
+        s = float(sim.scale)
+        # camera x = Rc X1 + tc, X1 = R^T (X0 - t) / s  =>  s x = Rc R^T X0 + s tc - Rc R^T t
+        rot = p.extrinsics[:, :, :3] @ sim.R.T
+        e = np.concatenate([rot, (s * p.extrinsics[:, :, 3:] - rot @ sim.t[:, None])], axis=2)
+        err = [np.linalg.norm(camera_center(e[j]) - camera_center(base.extrinsics[j])) / spread
+               for j in range(a)]
+        scales.append(round(s, 4))
+        anchor_err.append(round(float(max(err)), 4))
+        used += p.used[a:]
+        ext.append(e[a:])
+        dep.append(p.depth[a:] * s)
+        intr.append(p.intrinsics[a:])
+        conf.append(p.conf[a:])
+        rgb.append(p.rgb[a:])
+    merged = VggtPrediction(used=used, extrinsics=np.concatenate(ext),
+                            intrinsics=np.concatenate(intr), depth=np.concatenate(dep),
+                            conf=np.concatenate(conf), rgb=np.concatenate(rgb),
+                            orig_size=base.orig_size)
+    return merged, {"chunks": len(parts), "chunk_scales": scales,
+                    "chunk_anchor_err": anchor_err}
+
+
 class _FloatTokens(list):
     """Token list that hands out fp32 copies only of the layers a head indexes."""
 
@@ -196,7 +279,8 @@ class VggtReconstructor(Reconstructor):
     _shared = None  # loaded model, shared by all instances (vggt and vggt_ba) in a process
 
     def __init__(self, cache_dir: str | Path | None = None, conf_percentile: float = 50.0,
-                 max_frames: int | None = None, min_consistent: int = 0) -> None:
+                 max_frames: int | None = None, min_consistent: int = 0,
+                 total_frames: int | None = None) -> None:
         root = os.environ.get("RAI_DATA_ROOT", "")
         self.cache_dir = Path(cache_dir) if cache_dir else (
             Path(root) / "models" / "hf" if root else None)
@@ -205,6 +289,10 @@ class VggtReconstructor(Reconstructor):
         # T013b: keep a pixel's point only if at least this many other views' depth maps agree
         # with it (0 = off, the benchmark setting)
         self.min_consistent = min_consistent
+        # T013d: use up to this many frames in VRAM-sized chunks (None: one pass, the cap)
+        self.total_frames = total_frames
+        if total_frames is not None:
+            self.name = "vggt_chunked"
         self._model = None
 
     def weights_path(self) -> Path | None:
@@ -280,6 +368,24 @@ class VggtReconstructor(Reconstructor):
             del tokens
         return images, pose_enc, depth, depth_conf
 
+    def _pass(self, model, inp: ReconInput, used: list[int]) -> VggtPrediction:  # noqa: ANN001
+        """One VGGT pass on ``used``, moved to host memory."""
+        from vggt.utils.pose_enc import pose_encoding_to_extri_intri
+
+        images, pose_enc, depth, depth_conf = self._infer(model, inp, used)
+        extr, intr = pose_encoding_to_extri_intri(pose_enc, images.shape[-2:])
+        with Image.open(inp.images[used[0]]) as im0:
+            orig_size = im0.size
+        return VggtPrediction(
+            used=list(used),
+            extrinsics=extr[0].float().cpu().numpy().astype(np.float64),
+            intrinsics=intr[0].float().cpu().numpy().astype(np.float64),
+            depth=depth[0].float().cpu().numpy()[..., 0],
+            conf=depth_conf[0].float().cpu().numpy(),
+            rgb=images[0].permute(0, 2, 3, 1).float().cpu().numpy(),
+            orig_size=orig_size,
+        )
+
     def predict(self, inp: ReconInput, out: ReconOutput) -> VggtPrediction | None:
         """Run VGGT on (a VRAM-capped subset of) the inputs. Fills timing/VRAM notes in
         ``out``; on failure sets ``out.reason`` and returns None."""
@@ -288,7 +394,6 @@ class VggtReconstructor(Reconstructor):
             out.reason = why
             return None
         import torch
-        from vggt.utils.pose_enc import pose_encoding_to_extri_intri
 
         torch.manual_seed(inp.seed)
         inp.work_dir.mkdir(parents=True, exist_ok=True)
@@ -308,9 +413,9 @@ class VggtReconstructor(Reconstructor):
                 attempts = []
                 oom = False
                 while True:
-                    used = even_subset(len(inp.images), cap)
+                    chunks = plan_chunks(len(inp.images), self.total_frames or cap, cap)
                     try:
-                        images, pose_enc, depth, depth_conf = self._infer(model, inp, used)
+                        parts = [self._pass(model, inp, c) for c in chunks]
                         break
                     except torch.cuda.OutOfMemoryError:
                         oom = True
@@ -328,26 +433,17 @@ class VggtReconstructor(Reconstructor):
                                 f"out of memory at {attempts} frames")
                         log.warning("vggt: out of memory at %d frames, retrying with %d",
                                     attempts[-1], cap)
+                pred, chunk_notes = merge_chunks(parts)
+                used = pred.used
                 out.notes.update(frames_used=len(used), frame_cap=cap,
                                  free_vram_gb=round(free / 2**30, 2),
-                                 total_vram_gb=round(total / 2**30, 2))
+                                 total_vram_gb=round(total / 2**30, 2), **chunk_notes)
                 if attempts:
                     out.notes["oom_retries_from"] = attempts
                 if len(used) < len(inp.images):
-                    log.info("vggt: VRAM cap %d frames (free %.2f GB); using %d of %d",
-                             cap, free / 2**30, len(used), len(inp.images))
-                extr, intr = pose_encoding_to_extri_intri(pose_enc, images.shape[-2:])
-                with Image.open(inp.images[used[0]]) as im0:
-                    orig_size = im0.size
-                pred = VggtPrediction(
-                    used=used,
-                    extrinsics=extr[0].float().cpu().numpy().astype(np.float64),
-                    intrinsics=intr[0].float().cpu().numpy().astype(np.float64),
-                    depth=depth[0].float().cpu().numpy()[..., 0],
-                    conf=depth_conf[0].float().cpu().numpy(),
-                    rgb=images[0].permute(0, 2, 3, 1).float().cpu().numpy(),
-                    orig_size=orig_size,
-                )
+                    log.info("vggt: cap %d frames per pass (free %.2f GB); using %d of %d in %d "
+                             "pass(es)", cap, free / 2**30, len(used), len(inp.images),
+                             len(parts))
                 out.notes["torch_peak_alloc_mb"] = round(
                     torch.cuda.max_memory_allocated() / 2**20, 1)
             except torch.cuda.OutOfMemoryError as exc:

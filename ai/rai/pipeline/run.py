@@ -48,12 +48,15 @@ EXIT_OK, EXIT_INPUT, EXIT_NO_RECON = 0, 2, 3
 @dataclass(frozen=True)
 class PipelineSettings:
     methods: tuple[str, ...] = METHODS
-    max_frames: int = 48  # selected keyframes beyond this are thinned evenly (COLMAP runtime)
+    # T013d: 120 keyframes and 72 dense references (was 48 / 36): better completeness and
+    # F-score on both rendered mat videos and 2-3x the points on mug1, at the same solid size;
+    # COLMAP takes ~2x as long. docs/experiments/2026-12-21-more-frames.md
+    max_frames: int = 120  # selected keyframes beyond this are thinned evenly (COLMAP runtime)
     min_frames: int = 3
     max_side: int = 1600  # frames are written with at most this long side (px)
     mat: str = "auto"  # auto (detect A4 / A3) | A4 | A3 | none
     crop_to_mat: bool = True  # keep points above the mat, within its diagonal from its centre
-    colmap_dense_refs: int = 36
+    colmap_dense_refs: int = 72
     # VGGT frames: the benchmarks' setting. The free-VRAM formula allows ~31 on this 8 GB GPU,
     # but Windows does not hand out all reported free memory (31 frames ran out of memory).
     vggt_frames: int = 28
@@ -260,6 +263,10 @@ def crop_above_mat(pts: np.ndarray, board: BoardConfig) -> np.ndarray:
     return (pts[:, 2] > ABOVE_MAT_M) & (np.linalg.norm(pts[:, :2], axis=1) <= r)
 
 
+# keyframes twice as dense as the T004 default (target motion 0.05): see max_frames above
+PIPELINE_SELECTION = SelectionSettings(target_motion=0.025)
+
+
 def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None = None,
                  reconstructors: dict[str, Reconstructor] | None = None,
                  selection: SelectionSettings | None = None) -> PipelineResult:
@@ -283,7 +290,8 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
     # 1. frames
     t = time.perf_counter()
     try:
-        sel = select_frames(iter_frames(source), selection, source=str(source))
+        sel = select_frames(iter_frames(source), selection or PIPELINE_SELECTION,
+                            source=str(source))
     except ValueError as exc:
         return finish("input_error", f"cannot read the capture: {exc}")
     chosen = thin_evenly(sel.selected, s.max_frames)
