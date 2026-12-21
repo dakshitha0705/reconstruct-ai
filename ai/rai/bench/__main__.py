@@ -205,13 +205,16 @@ def main(argv: list[str] | None = None) -> int:
         vggt = VggtReconstructor(max_frames=args.vggt_frames)
         for name in [m.strip() for m in args.methods.split(",") if m.strip()]:
             m = vggt if name == "vggt" else get_reconstructor(name, vggt=vggt) \
-                if name == "vggt_ba" else get_reconstructor(name) if name != "colmap" \
+                if name == "vggt_ba" else get_reconstructor(name, max_frames=args.vggt_frames) \
+                if name == "vggt_chunked" else get_reconstructor(name) if name != "colmap" \
                 else get_reconstructor(name, max_dense_images=args.colmap_dense_refs)
             ok, why = m.available()
             if not ok:
                 print(f"{name} unavailable: {why}")
                 return 2
-            methods[name] = m
+            # non-default dense refs get their own name, so cached runs are not reused
+            refs = args.colmap_dense_refs
+            methods[f"colmap_d{refs}" if name == "colmap" and refs != 36 else name] = m
         views = [int(v) for v in args.views.split(",")]
         objects = None if args.objects == "all" else args.objects.split(",")
         try:

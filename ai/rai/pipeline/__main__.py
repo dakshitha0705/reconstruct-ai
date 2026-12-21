@@ -10,7 +10,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from rai.pipeline.run import METHODS, PipelineSettings, run_pipeline
+from rai.capture.frames import SelectionSettings
+from rai.pipeline.run import METHODS, PIPELINE_SELECTION, PipelineSettings, run_pipeline
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
                                    "instead of the automatic frame-centre prompt")
     r.add_argument("--max-frames", type=int, default=PipelineSettings.max_frames)
     r.add_argument("--max-side", type=int, default=PipelineSettings.max_side)
+    r.add_argument("--colmap-dense-refs", type=int, default=PipelineSettings.colmap_dense_refs,
+                   help="COLMAP dense depth on at most this many keyframes (0 = all)")
+    r.add_argument("--target-motion", type=float, default=PIPELINE_SELECTION.target_motion,
+                   help="keyframe spacing (track motion / image diagonal); smaller = more frames")
     args = p.parse_args(argv)
 
     if not args.source.exists():
@@ -56,8 +61,12 @@ def main(argv: list[str] | None = None) -> int:
                                 crop_to_mat=not args.no_crop, solid=not args.no_solid,
                                 isolate=not args.no_isolate, segment=not args.no_segment,
                                 click=click,
-                                max_frames=args.max_frames, max_side=args.max_side)
-    res = run_pipeline(args.source, out, settings)
+                                max_frames=args.max_frames, max_side=args.max_side,
+                                colmap_dense_refs=args.colmap_dense_refs)
+    selection = SelectionSettings(target_motion=args.target_motion,
+                                  min_motion=min(SelectionSettings.min_motion,
+                                                 args.target_motion / 2))
+    res = run_pipeline(args.source, out, settings, selection=selection)
     print(f"{res.status}: {res.message}")
     print(f"report: {Path(res.out_dir) / 'report.md'}")
     if res.model_path:
