@@ -144,6 +144,7 @@ def test_transient_error_classification():
     from rai.recon.vggt import is_transient_error
 
     assert is_transient_error("CUDA error: out of memory")
+    assert is_transient_error("not enough free VRAM (1.07 GB free)")
     assert is_transient_error("[WinError 1455] The paging file is too small for this operation")
     assert is_transient_error("Unable to allocate 225. KiB for an array")
     assert not is_transient_error("no valid points (masks/confidence removed everything)")
