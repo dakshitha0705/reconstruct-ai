@@ -72,13 +72,39 @@ class FakeSam2:
         return self.mask[None], np.array([1.0]), None
 
 
+class FakeVideoSam2:
+    """SAM 2 video predictor stand-in: each tracked frame gets the box's true silhouette."""
+
+    def __init__(self, sam: FakeSam2) -> None:
+        self.sam = sam
+
+    def init_state(self, folder, **kw):  # noqa: ANN001, ANN003, ANN201
+        return sorted(Path(folder).glob("*.jpg"))
+
+    def add_new_mask(self, state, j, obj, mask):  # noqa: ANN001, ANN201
+        assert mask.any()
+
+    def propagate_in_video(self, state, start_frame_idx, reverse=False):  # noqa: ANN001, ANN201
+        import torch
+
+        js = range(start_frame_idx, -1, -1) if reverse else range(start_frame_idx, len(state))
+        for j in js:
+            self.sam.set_image(cv2.cvtColor(cv2.imread(str(state[j])), cv2.COLOR_BGR2RGB))
+            yield j, [1], torch.from_numpy(self.sam.mask.astype(np.float32) * 2 - 1)[None, None]
+
+    def reset_state(self, state):  # noqa: ANN001, ANN201
+        pass
+
+
 @pytest.fixture(autouse=True)
 def fake_sam2(monkeypatch, capture):
-    from rai.geometry import isolate
+    from rai.geometry import isolate, video_seg
 
     sam = FakeSam2(capture)
     monkeypatch.setattr(isolate, "available", lambda root: (True, ""))
     monkeypatch.setattr(isolate, "load_predictor", lambda root: sam)
+    monkeypatch.setattr(video_seg, "available", lambda root: (True, ""))
+    monkeypatch.setattr(video_seg, "load_video_predictor", lambda root: FakeVideoSam2(sam))
 
 
 class FakeRecon(Reconstructor):
@@ -93,6 +119,8 @@ class FakeRecon(Reconstructor):
         return True, ""
 
     def reconstruct(self, inp: ReconInput) -> ReconOutput:
+        self.masks = inp.masks
+        self.mask_features = inp.mask_features
         out = ReconOutput(method=self.name, status="failed", n_input=len(inp.images))
         if self.fail:
             out.reason = "stand-in failure"
@@ -230,3 +258,44 @@ def test_vggt_only_because_colmap_is_unavailable_is_flagged(capture, tmp_path):
                                                                   solid=False),
                         reconstructors=failed)
     assert "fallback" not in res2.report
+
+
+def test_object_masks_reach_the_reconstructors(capture, tmp_path):
+    recons = {"colmap": FakeRecon("colmap"), "vggt": FakeRecon("vggt")}
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt"),
+                                                           solid=False),
+                       reconstructors=recons)
+    seg = res.report["stages"]["segmentation"]
+    assert seg["ok"], seg
+    n = res.report["stages"]["frames"]["used"]
+    assert seg["masks"] == f"{n}/{n}" and seg["prompt"] == "auto (frame centre)"
+    masks = recons["colmap"].masks
+    assert masks is not None and len(masks) == n and recons["vggt"].masks == masks
+    assert recons["colmap"].mask_features is False  # poses from the whole image
+    m = cv2.imread(str(masks[0]), cv2.IMREAD_GRAYSCALE)
+    assert m.shape == (480, 640) and 0.01 < (m > 127).mean() < 0.5
+    assert "## Object segmentation" in (tmp_path / "report.md").read_text(encoding="utf-8")
+
+
+def test_segmented_run_without_the_mat_drops_floaters(capture, tmp_path):
+    recons = {"colmap": FakeRecon("colmap"), "vggt": FakeRecon("vggt")}
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt"),
+                                                           mat="none", solid=False),
+                       reconstructors=recons)
+    st = res.report["stages"]
+    assert res.report["status"] == "ok" and "isolation" not in st
+    assert st["segmentation"]["floaters_removed"] >= 0
+    assert "far-away points removed" in (tmp_path / "report.md").read_text(encoding="utf-8")
+
+
+def test_without_an_object_at_the_centre_masks_are_not_used(capture, tmp_path, monkeypatch):
+    from rai.geometry import video_seg
+
+    monkeypatch.setattr(video_seg, "pick_object_mask", lambda masks, scores: None)
+    recons = {"colmap": FakeRecon("colmap"), "vggt": FakeRecon("vggt")}
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt"),
+                                                           solid=False),
+                       reconstructors=recons)
+    seg = res.report["stages"]["segmentation"]
+    assert not seg["ok"] and "try a click" in seg["message"]
+    assert recons["colmap"].masks is None and res.status == "ok"

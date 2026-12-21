@@ -26,6 +26,9 @@ class ReconInput:
     masks: list[Path] | None
     work_dir: Path
     seed: int = 0
+    # False: masks only filter the output points; features (poses) use the whole image, so a
+    # plain object on a textured table still registers (T013c).
+    mask_features: bool = True
 
 
 @dataclass

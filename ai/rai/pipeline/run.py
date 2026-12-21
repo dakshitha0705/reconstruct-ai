@@ -65,6 +65,11 @@ class PipelineSettings:
     isolate: bool = True
     # T013b: VGGT keeps a pixel's point only if this many other views' depth maps agree (0 = off)
     vggt_min_consistent: int = 2
+    # T013c: track the object through the video (SAM 2) and mask every keyframe before
+    # reconstruction; works without the mat. ``click``: (frame index, x, y px) instead of the
+    # automatic frame-centre prompt.
+    segment: bool = True
+    click: tuple[int, float, float] | None = None
 
     def __post_init__(self) -> None:
         unknown = set(self.methods) - set(METHODS)
@@ -139,8 +144,30 @@ def run_from_output(o: ReconOutput) -> Run:
                {i: np.asarray(c, float) for i, c in o.camera_centers.items()}, o.notes)
 
 
+def segment_object(source: Path, keyframes: list[int], images: list[Path], out_dir: Path,
+                   click: tuple[int, float, float] | None
+                   ) -> tuple[list[Path] | None, dict[str, object]]:
+    """T013c: object masks for the keyframes, or None (reconstruction then runs unmasked) with
+    the reason in the report. Never raises."""
+    from rai.config import load_config
+    from rai.geometry import video_seg
+
+    t = time.perf_counter()
+    try:
+        seg = video_seg.segment_video(source, keyframes, images, out_dir / "segmentation",
+                                      load_config(validate=False).data_root, click)
+    except Exception as exc:  # noqa: BLE001 - reported in the run report
+        log.exception("segmentation failed")
+        return None, {"ok": False, "message": f"failed: {exc!r}"}
+    finally:
+        video_seg.release_gpu()  # SAM 2 otherwise halves the frames VGGT can fit
+    info = {"ok": seg.ok, "message": seg.message, **seg.notes,
+            "seconds": round(time.perf_counter() - t, 1)}
+    return (seg.masks if seg.ok else None), info
+
+
 def reconstruct_all(recons: dict[str, Reconstructor], images: list[Path], work: Path,
-                    name: str) -> dict[str, ReconOutput]:
+                    name: str, masks: list[Path] | None = None) -> dict[str, ReconOutput]:
     outs: dict[str, ReconOutput] = {}
     for m, r in recons.items():
         done = work / m / "result.json"
@@ -157,8 +184,8 @@ def reconstruct_all(recons: dict[str, Reconstructor], images: list[Path], work: 
             continue
         t = time.perf_counter()
         try:
-            o = r.reconstruct(ReconInput(object_id=name, images=images, masks=None,
-                                         work_dir=work / m))
+            o = r.reconstruct(ReconInput(object_id=name, images=images, masks=masks,
+                                         work_dir=work / m, mask_features=False))
         except Exception as exc:  # noqa: BLE001 - a crashed method is a recorded failure
             log.exception("%s crashed", m)
             o = ReconOutput(method=m, status="failed", reason=f"crashed: {exc!r}",
@@ -268,11 +295,14 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
         return finish("input_error", f"only {len(chosen)} usable frames (need {s.min_frames}): "
                       "capture again, moving slowly around the object, avoiding blur")
     images = export_frames(source, chosen, out_dir / "frames", s.max_side)
+    masks = None
+    if s.segment:
+        masks, stages["segmentation"] = segment_object(source, chosen, images, out_dir, s.click)
 
     # 2. reconstruction, 3. choice
     recons = reconstructors if reconstructors is not None \
         else default_reconstructors(s.methods, s)
-    outs = reconstruct_all(recons, images, out_dir / "recon", source.stem)
+    outs = reconstruct_all(recons, images, out_dir / "recon", source.stem, masks)
     stages["reconstruction"] = {m: {"status": o.status, "reason": o.reason,
                                     "registered": f"{o.n_registered}/{o.n_input}",
                                     "points": o.n_points, "seconds": o.runtime_s}
@@ -320,6 +350,12 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
         pts, rgb = pts[keep], (rgb[keep] if rgb is not None else None)
         if len(pts) == 0:
             return finish("no_reconstruction", "no points left after isolating the object")
+    elif masks is not None:  # segmented, no mat: drop the few far-away points the masks let in
+        from rai.geometry.video_seg import drop_floaters
+
+        keep = drop_floaters(pts)
+        stages["segmentation"]["floaters_removed"] = int((~keep).sum())
+        pts, rgb = pts[keep], (rgb[keep] if rgb is not None else None)
 
     # 5. outputs
     extents = (pts.max(0) - pts.min(0))
@@ -376,6 +412,16 @@ def report_markdown(rep: dict[str, object]) -> str:
          f"- **Platform:** {rep['platform']}", ""]
     if rep.get("fallback"):
         L[-1:-1] = [f"- **Warning:** fallback: {rep['fallback']}"]
+    if "segmentation" in st:
+        g = st["segmentation"]
+        L += ["## Object segmentation", "",
+              f"- {g['message']}"
+              + (f" (prompt: {g.get('prompt')}, frame {g.get('prompt_frame')}; masks in "
+                 "`segmentation/masks/`)" if g.get("ok") else "")]
+        if "floaters_removed" in g:
+            L += [f"- No mat: {g['floaters_removed']} far-away points removed (outside the main "
+                  "connected parts of the masked cloud)."]
+        L += [""]
     if "frames" in st:
         f = st["frames"]
         L += ["## Frames", "",
@@ -421,7 +467,7 @@ def report_markdown(rep: dict[str, object]) -> str:
         L += ["## Model", "", f"- `model.glb`: {m['points']} points, source = {m['source']}",
               f"- Units: {m['units']}; frame: {m['frame']}",
               f"- Bounding box of the points: {ext} {m['bbox_units']} (observed points; any "
-              "background left after the crop is included)", ""]
+              "background the masks, crop or isolation let through is included)", ""]
     if "solid" in st:
         so = st["solid"]
         if so["ok"]:
@@ -440,8 +486,9 @@ def report_markdown(rep: dict[str, object]) -> str:
     L += ["## Limitations", "",
           "- No completion of damaged or unseen parts beyond the flat bottom and hole "
           "interpolation in the solid (labelled predicted).",
-          "- Without object masks the reconstruction contains background; with the mat, points "
-          "outside the region above it are removed, without the mat nothing is removed.",
+          "- Background is removed by the object masks (segmentation) and, with the mat, by the "
+          "crop above it and the isolation; if segmentation failed and there is no mat, the "
+          "model keeps the background.",
           "- No ground truth: quality is judged only by agreement between methods "
           "(see Choice).", ""]
     return "\n".join(L)

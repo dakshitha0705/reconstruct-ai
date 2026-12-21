@@ -27,6 +27,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="skip SAM 2 object isolation (keep background points above the mat)")
     r.add_argument("--no-solid", action="store_true",
                    help="skip the watertight solid (solid.glb)")
+    r.add_argument("--no-segment", action="store_true",
+                   help="skip SAM 2 video object segmentation before reconstruction")
+    r.add_argument("--click", help="FRAME,X,Y: the object at pixel (X, Y) of frame FRAME, "
+                                   "instead of the automatic frame-centre prompt")
     r.add_argument("--max-frames", type=int, default=PipelineSettings.max_frames)
     r.add_argument("--max-side", type=int, default=PipelineSettings.max_side)
     args = p.parse_args(argv)
@@ -34,6 +38,14 @@ def main(argv: list[str] | None = None) -> int:
     if not args.source.exists():
         print(f"error: {args.source} does not exist")
         return 2
+    click = None
+    if args.click:
+        try:
+            f, x, y = args.click.split(",")
+            click = (int(f), float(x), float(y))
+        except ValueError:
+            print("error: --click takes FRAME,X,Y (e.g. 0,512,300)")
+            return 2
     out = args.out
     if out is None:
         from rai.config import load_config
@@ -42,7 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         out = load_config().data_root / "pipeline" / f"{args.source.stem}-{stamp}"
     settings = PipelineSettings(methods=tuple(args.methods.split(",")), mat=args.mat,
                                 crop_to_mat=not args.no_crop, solid=not args.no_solid,
-                                isolate=not args.no_isolate,
+                                isolate=not args.no_isolate, segment=not args.no_segment,
+                                click=click,
                                 max_frames=args.max_frames, max_side=args.max_side)
     res = run_pipeline(args.source, out, settings)
     print(f"{res.status}: {res.message}")
