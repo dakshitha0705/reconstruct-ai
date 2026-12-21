@@ -2,7 +2,7 @@
 
 ## Goal
 Real captures (mug1) come out mostly background. Track the object through the whole video with SAM 2
-and use the masks by default in COLMAP (feature extraction + fused-point vote), VGGT (per-pixel depth
+and use the masks by default to filter points in COLMAP (fused-point vote) and VGGT (per-pixel depth
 mask) and point filtering, so the result is the object only — with or without the mat.
 
 ## Scope
