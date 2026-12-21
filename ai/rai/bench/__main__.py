@@ -205,7 +205,9 @@ def main(argv: list[str] | None = None) -> int:
         vggt = VggtReconstructor(max_frames=args.vggt_frames)
         for name in [m.strip() for m in args.methods.split(",") if m.strip()]:
             m = vggt if name == "vggt" else get_reconstructor(name, vggt=vggt) \
-                if name == "vggt_ba" else get_reconstructor(name, max_frames=args.vggt_frames) \
+                if name == "vggt_ba" else get_reconstructor(
+                    name, vggt=vggt, max_dense_images=args.colmap_dense_refs or None) \
+                if name == "hybrid" else get_reconstructor(name, max_frames=args.vggt_frames) \
                 if name == "vggt_chunked" else get_reconstructor(name) if name != "colmap" \
                 else get_reconstructor(name, max_dense_images=args.colmap_dense_refs)
             ok, why = m.available()

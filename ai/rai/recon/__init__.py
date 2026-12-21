@@ -24,5 +24,9 @@ def get_reconstructor(name: str, **kwargs: object) -> Reconstructor:
         from rai.recon.vggt_ba import VggtBaReconstructor
 
         return VggtBaReconstructor(**kwargs)  # type: ignore[arg-type]
+    if name == "hybrid":
+        from rai.recon.hybrid import HybridReconstructor
+
+        return HybridReconstructor(**kwargs)  # type: ignore[arg-type]
     raise KeyError(f"unknown reconstruction method {name!r} "
-                   "(available: colmap, vggt, vggt_chunked, vggt_ba)")
+                   "(available: colmap, vggt, vggt_chunked, vggt_ba, hybrid)")

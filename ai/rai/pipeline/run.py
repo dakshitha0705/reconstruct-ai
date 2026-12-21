@@ -73,6 +73,9 @@ class PipelineSettings:
     # automatic frame-centre prompt.
     segment: bool = True
     click: tuple[int, float, float] | None = None
+    # T013e: when COLMAP places fewer than this fraction of the keyframes, also run the hybrid
+    # (VGGT poses -> COLMAP registration + BA -> dense MVS). 0 = never.
+    hybrid_below: float = 0.5
 
     def __post_init__(self) -> None:
         unknown = set(self.methods) - set(METHODS)
@@ -100,6 +103,7 @@ class PipelineResult:
 def default_reconstructors(names: tuple[str, ...], s: PipelineSettings
                            ) -> dict[str, Reconstructor]:
     from rai.recon.colmap import ColmapReconstructor
+    from rai.recon.hybrid import HybridReconstructor
     from rai.recon.vggt import VggtReconstructor
     from rai.recon.vggt_ba import VggtBaReconstructor
 
@@ -107,7 +111,11 @@ def default_reconstructors(names: tuple[str, ...], s: PipelineSettings
     colmap = ColmapReconstructor(max_dense_images=s.colmap_dense_refs or None)
     all_: dict[str, Reconstructor] = {"colmap": colmap, "vggt": vggt,
                                       "vggt_ba": VggtBaReconstructor(vggt=vggt)}
-    return {n: all_[n] for n in names}
+    chosen = {n: all_[n] for n in names}
+    if s.hybrid_below > 0 and "colmap" in names:  # run only when COLMAP is weak (run_pipeline)
+        chosen["hybrid"] = HybridReconstructor(vggt=vggt,
+                                               max_dense_images=s.colmap_dense_refs or None)
+    return chosen
 
 
 def thin_evenly(indices: list[int], k: int) -> list[int]:
@@ -310,7 +318,14 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
     # 2. reconstruction, 3. choice
     recons = reconstructors if reconstructors is not None \
         else default_reconstructors(s.methods, s)
-    outs = reconstruct_all(recons, images, out_dir / "recon", source.stem, masks)
+    hybrid = {k: recons[k] for k in ("hybrid",) if k in recons}
+    outs = reconstruct_all({k: v for k, v in recons.items() if k != "hybrid"}, images,
+                           out_dir / "recon", source.stem, masks)
+    colmap = outs.get("colmap")
+    if hybrid and colmap is not None and not colmap.reason.startswith("unavailable") \
+            and colmap.n_registered < s.hybrid_below * len(images):
+        # COLMAP's SfM placed too few keyframes: seed it with VGGT's poses instead
+        outs.update(reconstruct_all(hybrid, images, out_dir / "recon", source.stem, masks))
     stages["reconstruction"] = {m: {"status": o.status, "reason": o.reason,
                                     "registered": f"{o.n_registered}/{o.n_input}",
                                     "points": o.n_points, "seconds": o.runtime_s}
@@ -322,7 +337,6 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
                                      for m, v in choice.verdicts.items()}}
     if choice.method is None:
         return finish("no_reconstruction", choice.reason)
-    colmap = outs.get("colmap")
     if choice.method == "vggt" and colmap is not None and colmap.reason.startswith("unavailable"):
         rep["fallback"] = FALLBACK_VGGT_ONLY  # the viewer warns: no independent cross-check
     best = outs[choice.method]
