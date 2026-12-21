@@ -323,3 +323,20 @@ def test_cli_passes_keyframe_spacing_and_dense_refs(tmp_path, monkeypatch):
               "--colmap-dense-refs", "20"])
     assert seen["settings"].colmap_dense_refs == 20
     assert seen["selection"].target_motion == 0.01 and seen["selection"].min_motion < 0.01
+
+
+@pytest.mark.parametrize("colmap_fails", [True, False])
+def test_hybrid_runs_only_when_colmap_places_too_few_keyframes(capture, tmp_path, colmap_fails):
+    hybrid = FakeRecon("hybrid")
+    hybrid.reconstruct = lambda inp, f=hybrid.reconstruct: (setattr(hybrid, "ran", True),
+                                                            f(inp))[1]
+    recons = {"colmap": FakeRecon("colmap", fail=colmap_fails), "vggt": FakeRecon("vggt"),
+              "hybrid": hybrid}
+    res = run_pipeline(capture, tmp_path, PipelineSettings(methods=("colmap", "vggt"),
+                                                           solid=False),
+                       reconstructors=recons)
+    rec = res.report["stages"]["reconstruction"]
+    assert getattr(hybrid, "ran", False) is colmap_fails
+    assert ("hybrid" in rec) is colmap_fails
+    # dense MVS on refined poses is preferred to plain VGGT when COLMAP itself failed
+    assert res.report["stages"]["choice"]["method"] == ("hybrid" if colmap_fails else "colmap")

@@ -23,7 +23,8 @@ from rai.eval.metrics import umeyama
 
 # Methods that share no pose source. vggt_ba starts from VGGT's poses, so vggt/vggt_ba agreement
 # is a consistency check, not independent confirmation.
-FAMILY = {"colmap": "sift", "vggt": "vggt", "vggt_ba": "vggt"}
+# hybrid (T013e) also starts from VGGT's poses.
+FAMILY = {"colmap": "sift", "vggt": "vggt", "vggt_ba": "vggt", "hybrid": "vggt"}
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,7 @@ class ScorerSettings:
     max_ba_change_rel: float = 0.25
     min_common_cameras: int = 4
     # preference among trustworthy runs (first wins); dense MVS is the most accurate when it works
-    preference: tuple[str, ...] = ("colmap", "vggt", "vggt_ba")
+    preference: tuple[str, ...] = ("colmap", "hybrid", "vggt", "vggt_ba")
 
 
 @dataclass

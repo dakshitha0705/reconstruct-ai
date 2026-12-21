@@ -265,15 +265,14 @@ class ColmapReconstructor(Reconstructor):
         with Timer() as timer, GpuMemoryMonitor() as gpu:
             try:
                 fe = ["feature_extractor", "--database_path", str(db), "--image_path", str(img_dir),
-                      "--ImageReader.single_camera", "1", opts["feat_gpu"], "1"]
+                      "--ImageReader.single_camera", "1", opts["feat_gpu"], "1",
+                      *self._camera_args(inp, out)]
                 if inp.masks and inp.mask_features:
                     fe += ["--ImageReader.mask_path", str(mask_dir)]
                 self._run(log_path, *fe)
                 self._run(log_path, "exhaustive_matcher", "--database_path", str(db),
                           opts["match_gpu"], "1")
-                self._run(log_path, "mapper", "--database_path", str(db), "--image_path",
-                          str(img_dir), "--output_path", str(sparse),
-                          opts["seed"], str(inp.seed))
+                self._sparse(inp, db, img_dir, sparse, log_path, out)
                 models = sorted(p for p in sparse.iterdir() if p.is_dir())
                 if not models:
                     raise ColmapError("mapper produced no model (SfM failed to register images)")
@@ -335,6 +334,17 @@ class ColmapReconstructor(Reconstructor):
         out.n_points = len(pts)
         out.status = "ok"
         return self._finish(out, gpu, work, timer)
+
+    def _camera_args(self, inp: ReconInput, out: ReconOutput) -> list[str]:
+        """Extra feature_extractor camera options (subclasses that seed the poses)."""
+        return []
+
+    def _sparse(self, inp: ReconInput, db: Path, img_dir: Path, sparse: Path, log_path: Path,
+                out: ReconOutput) -> None:
+        """Sparse model(s) into ``sparse/<n>/`` from the matched database: incremental SfM."""
+        self._run(log_path, "mapper", "--database_path", str(db), "--image_path",
+                  str(img_dir), "--output_path", str(sparse),
+                  self.options()["seed"], str(inp.seed))
 
     def _finish(self, out: ReconOutput, gpu: GpuMemoryMonitor, work: Path,
                 timer: Timer) -> ReconOutput:
