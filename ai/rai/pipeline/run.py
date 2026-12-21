@@ -65,6 +65,11 @@ class PipelineSettings:
     isolate: bool = True
     # T013b: VGGT keeps a pixel's point only if this many other views' depth maps agree (0 = off)
     vggt_min_consistent: int = 2
+    # T013c: track the object through the video (SAM 2) and mask every keyframe before
+    # reconstruction; works without the mat. ``click``: (frame index, x, y px) instead of the
+    # automatic frame-centre prompt.
+    segment: bool = True
+    click: tuple[int, float, float] | None = None
 
     def __post_init__(self) -> None:
         unknown = set(self.methods) - set(METHODS)
@@ -139,8 +144,28 @@ def run_from_output(o: ReconOutput) -> Run:
                {i: np.asarray(c, float) for i, c in o.camera_centers.items()}, o.notes)
 
 
+def segment_object(source: Path, keyframes: list[int], images: list[Path], out_dir: Path,
+                   click: tuple[int, float, float] | None
+                   ) -> tuple[list[Path] | None, dict[str, object]]:
+    """T013c: object masks for the keyframes, or None (reconstruction then runs unmasked) with
+    the reason in the report. Never raises."""
+    from rai.config import load_config
+    from rai.geometry import video_seg
+
+    t = time.perf_counter()
+    try:
+        seg = video_seg.segment_video(source, keyframes, images, out_dir / "segmentation",
+                                      load_config(validate=False).data_root, click)
+    except Exception as exc:  # noqa: BLE001 - reported in the run report
+        log.exception("segmentation failed")
+        return None, {"ok": False, "message": f"failed: {exc!r}"}
+    info = {"ok": seg.ok, "message": seg.message, **seg.notes,
+            "seconds": round(time.perf_counter() - t, 1)}
+    return (seg.masks if seg.ok else None), info
+
+
 def reconstruct_all(recons: dict[str, Reconstructor], images: list[Path], work: Path,
-                    name: str) -> dict[str, ReconOutput]:
+                    name: str, masks: list[Path] | None = None) -> dict[str, ReconOutput]:
     outs: dict[str, ReconOutput] = {}
     for m, r in recons.items():
         done = work / m / "result.json"
@@ -157,7 +182,7 @@ def reconstruct_all(recons: dict[str, Reconstructor], images: list[Path], work: 
             continue
         t = time.perf_counter()
         try:
-            o = r.reconstruct(ReconInput(object_id=name, images=images, masks=None,
+            o = r.reconstruct(ReconInput(object_id=name, images=images, masks=masks,
                                          work_dir=work / m))
         except Exception as exc:  # noqa: BLE001 - a crashed method is a recorded failure
             log.exception("%s crashed", m)
@@ -268,11 +293,14 @@ def run_pipeline(source: Path, out_dir: Path, settings: PipelineSettings | None 
         return finish("input_error", f"only {len(chosen)} usable frames (need {s.min_frames}): "
                       "capture again, moving slowly around the object, avoiding blur")
     images = export_frames(source, chosen, out_dir / "frames", s.max_side)
+    masks = None
+    if s.segment:
+        masks, stages["segmentation"] = segment_object(source, chosen, images, out_dir, s.click)
 
     # 2. reconstruction, 3. choice
     recons = reconstructors if reconstructors is not None \
         else default_reconstructors(s.methods, s)
-    outs = reconstruct_all(recons, images, out_dir / "recon", source.stem)
+    outs = reconstruct_all(recons, images, out_dir / "recon", source.stem, masks)
     stages["reconstruction"] = {m: {"status": o.status, "reason": o.reason,
                                     "registered": f"{o.n_registered}/{o.n_input}",
                                     "points": o.n_points, "seconds": o.runtime_s}
@@ -376,6 +404,12 @@ def report_markdown(rep: dict[str, object]) -> str:
          f"- **Platform:** {rep['platform']}", ""]
     if rep.get("fallback"):
         L[-1:-1] = [f"- **Warning:** fallback: {rep['fallback']}"]
+    if "segmentation" in st:
+        g = st["segmentation"]
+        L += ["## Object segmentation", "",
+              f"- {g['message']}"
+              + (f" (prompt: {g.get('prompt')}, frame {g.get('prompt_frame')}; masks in "
+                 "`segmentation/masks/`)" if g.get("ok") else ""), ""]
     if "frames" in st:
         f = st["frames"]
         L += ["## Frames", "",
