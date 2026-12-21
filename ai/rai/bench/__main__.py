@@ -105,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--colmap-dense-refs", type=int, default=36,
                    help="COLMAP: dense depth on at most this many evenly spaced registered "
                         "frames (SfM still uses all frames); 0 = all")
+    r.add_argument("--contiguous", action="store_true",
+                   help="take the first N views (a capture cut short) instead of N evenly spread")
     r.add_argument("--title", help="report title")
     fr = sub.add_parser("frames", help="T004: keyframe selection on degraded gso-video sequences")
     fr.add_argument("--objects", default="all")
@@ -214,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         objects = None if args.objects == "all" else args.objects.split(",")
         try:
             csv_path = run_benchmark(cfg, methods, views, args.dataset, objects,
-                                     rerun=args.rerun)
+                                     rerun=args.rerun, contiguous=args.contiguous)
         except TransientRunError as exc:
             print(f"transient failure, rerun to resume in a fresh process: {exc}")
             return 3
@@ -227,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
                      "result.json, and the run commit is in the run's original report")
     else:
         setup.append(f"vggt/vggt_ba frames: {args.vggt_frames} (capped by free VRAM)")
+        setup.append("views: " + ("the first N in capture order (capture cut short)"
+                                  if args.contiguous else "N evenly spread over the capture"))
         setup.append(f"COLMAP dense reference frames: at most {args.colmap_dense_refs or 'all'}")
     try:
         from rai.recon.colmap import ColmapReconstructor

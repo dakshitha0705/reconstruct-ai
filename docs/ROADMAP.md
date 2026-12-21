@@ -39,12 +39,27 @@ It may split, reorder (respecting prerequisites) or add tasks, recording why in 
 - [x] T016 Project/capture/job/result APIs + tests
 - [ ] T016b Worker runs `reconstruct` jobs: download the capture from Storage, run the pipeline, upload results, record versions + artifacts
 
+## v0.3b — Scan quality (user priority 2026-12-20, before T017)
+Real capture `D:\scans\mug1.mp4` came out mostly background and sparse dots. Targets: object
+only; solid textured surface; size error ≤ 2 % with the mat, ≤ 5 % with AR tracking or a
+known-size reference; works on 15–20 s guided clips. Every change is scored on the real-capture
+benchmark (T013h) as well as GSO / DTU. Design: [CAPTURE_AND_QUALITY.md](CAPTURE_AND_QUALITY.md).
+- [x] T013x Short-capture benchmark: pipeline on 10 s / 20 s / full portions of `mug1.mp4` and of the GSO video-rig sequences; report how quality drops with shorter clips
+- [ ] T013h Real-capture benchmark: 5 objects × 2 captures (careful + casual) with ruler measurements in `D:\scans\real-bench`; scores object-only share, recognisable shape, dimension error **[user: captures + measurements]**
+- [ ] T013c Video object segmentation: SAM 2 video predictor tracks the object through the whole video from an automatic (or one-click) prompt; masks used by COLMAP, VGGT and point filtering by default
+- [ ] T013d More frames: 100–150 sharp keyframes from full-resolution video; chunked VGGT with overlap beyond the VRAM cap; COLMAP dense on more reference frames
+- [ ] T013e Hybrid: VGGT poses → COLMAP dense MVS when COLMAP SfM registers too few cameras
+- [ ] T013f Surface + texture: watertight mesh from the cleaned points, textured from the frames; evaluate a 2DGS-style surface method on the 8 GB GPU (licence + memory check)
+- [ ] T013g Newer feed-forward models (VGGT successors, metric-scale models): adopt only if they beat VGGT on DTU, GSO and real captures
+
 ## v0.4 — App
 - [ ] T017 Expo app shell, theme, navigation, auth: **web first** (user, 2026-12-20); iOS after T018 web
 - [ ] T018 3D viewer on web (iOS later) with layers, highlight, touch + arrows; Hunyuan3D-2mv as an opt-in, user-confirmed "AI suggestion" labelled low confidence (user, 2026-12-20)
 - [ ] T017i iOS build of the app shell + viewer **[user: iPhone model, Mac / Apple Developer]**
-- [ ] T019 Capture: video + webcam (web); auto-capture (iOS) **[user: iPhone model, Mac / Apple Developer, real-device test]**
-- [ ] T020 Quick Preview (single-image generative 3D, labelled)
+- [ ] T019 Capture levels (user, 2026-12-20): **Quick** (1 photo → labelled generative preview), **Standard** (10–20 s guided clip, default), **Precise** (mat + longer capture); video + webcam on web, auto-capture on iOS **[user: iPhone model, Mac / Apple Developer, real-device test]**
+- [ ] T019b Scale without a mat: ARKit/ARCore metric tracking (LiDAR when available), credit-card detection (ISO/IEC 7810 ID-1, 85.60 × 53.98 mm), or a user-entered dimension; every model records its scale source and expected accuracy
+- [ ] T019c Live capture guidance: coverage ring, blur / speed warnings, missing-view hints, auto-stop when coverage is sufficient
+- [ ] T020 Quick Preview (single-image generative 3D, labelled): the Quick capture level
 
 ## v0.5 — Analysis
 - [ ] T021 Measurements (distance, thickness, volume) with scale awareness
